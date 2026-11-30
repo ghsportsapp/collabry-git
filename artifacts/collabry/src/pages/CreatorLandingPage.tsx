@@ -189,15 +189,37 @@ function HeroSection({ c, showCta, hideHeadingOnDesktop = false }: { c: ReturnTy
           {tagline}
         </p>
 
-        {showCta && (
-          <Link href={ctaLink}>
-            <button
-              className="w-auto px-7 py-2.5 lg:w-full lg:max-w-sm lg:py-4 text-white font-semibold rounded-xl transition-colors cursor-pointer mb-8 hover:opacity-90"
-              style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem" }}
-            >
-              {cta}
-            </button>
-          </Link>
+        {/* CTA Buttons — primary signup + success stories (50/50 desktop, stacked mobile) */}
+        {showCta ? (
+          <div className="flex flex-col sm:flex-row gap-3 mb-8 max-w-xl mx-auto">
+            <Link href={ctaLink} className="flex-1">
+              <button
+                className="w-full px-7 py-3 lg:py-4 text-white font-semibold rounded-xl transition-all cursor-pointer hover:opacity-90"
+                style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem" }}
+              >
+                {cta}
+              </button>
+            </Link>
+            <Link href="/success-story" className="flex-1">
+              <button
+                className="w-full px-7 py-3 lg:py-4 font-semibold rounded-xl transition-all cursor-pointer hover:bg-[#E14F69]/10"
+                style={{ background: "transparent", color: PINK, border: "1px solid rgba(225,79,105,0.5)", fontFamily: POPPINS, fontSize: "1rem" }}
+              >
+                See Our Success Stories
+              </button>
+            </Link>
+          </div>
+        ) : (
+          <div className="mb-8">
+            <Link href="/success-story">
+              <button
+                className="w-auto px-7 py-2.5 lg:py-3 font-semibold rounded-xl transition-all cursor-pointer hover:bg-[#E14F69]/10"
+                style={{ background: "transparent", color: PINK, border: "1px solid rgba(225,79,105,0.5)", fontFamily: POPPINS, fontSize: "1rem" }}
+              >
+                See Our Success Stories
+              </button>
+            </Link>
+          </div>
         )}
 
         <div className="flex flex-nowrap items-center justify-center gap-2 lg:gap-6">

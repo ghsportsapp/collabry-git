@@ -185,11 +185,16 @@ function StoryCard({ story, index, total, adminFetch, onPatch, onDelete, onReord
   const [csText, setCsText] = useState(story.caseStudyText ?? "");
   const [savingDetails, setSavingDetails] = useState(false);
   const [videoPct, setVideoPct] = useState<number | null>(null);
+  const [videoWarn, setVideoWarn] = useState<string | null>(null);
   const [posterBusy, setPosterBusy] = useState(false);
 
   const onVideoPick = async (file: File) => {
     const err = validateVideoFile(file, MAX_VIDEO_BYTES);
     if (err) { onError(err); return; }
+    // Soft advice (does NOT block): large files load slowly for viewers.
+    setVideoWarn(file.size > 20 * 1024 * 1024
+      ? "For fast loading, upload a web-optimized reel — ideally 5–15 MB, 1080×1920 H.264."
+      : null);
     setVideoPct(0);
     try {
       const { videoUrl } = await uploadVideoViaPresign({
@@ -274,6 +279,7 @@ function StoryCard({ story, index, total, adminFetch, onPatch, onDelete, onReord
             <div className="h-1.5 rounded-full bg-white/10 mt-1.5 overflow-hidden"><div className="h-full" style={{ width: `${videoPct}%`, background: PINK }} /></div>
           )}
           <p className="text-white/40 text-[10px] mt-1">MP4, H.264 only · max 100 MB</p>
+          {videoWarn && <p className="text-amber-400 text-[10px] mt-1 leading-snug">⚠ {videoWarn}</p>}
         </div>
 
         {/* Poster */}

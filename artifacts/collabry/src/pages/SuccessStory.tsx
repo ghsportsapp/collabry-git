@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight, Volume2, VolumeX, Play, X } from "lucide-react";
 import Footer from "@/components/landing/Footer";
+import { BrandLayout } from "@/components/BrandLayout";
+import { useBrandAuth } from "@/contexts/BrandAuthContext";
+import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
 
 const POPPINS = "'Poppins', sans-serif";
 const PINK = "#E14F69";
@@ -54,10 +57,15 @@ export default function SuccessStory() {
     if (next?.posterUrl) { const img = new Image(); img.src = next.posterUrl; }
   }, [next?.posterUrl]);
 
-  return (
-    <div className="min-h-screen bg-[#0A0A0F]" style={{ fontFamily: POPPINS }}>
-      <SuccessHeader />
+  // Auth-aware header: a logged-in brand gets the real brand nav (BrandLayout);
+  // any other logged-in user sees a bare logo header (no signup buttons); a
+  // logged-out visitor sees the signup header.
+  const { brandId } = useBrandAuth();
+  const { creatorId } = useCreatorAuth();
+  const loggedIn = !!brandId || !!creatorId;
 
+  const content = (
+    <>
       <div className="relative overflow-hidden">
         {/* Ambient premium glow */}
         <div className="pointer-events-none absolute -top-48 left-1/2 -translate-x-1/2 w-[900px] h-[900px] rounded-full"
@@ -152,12 +160,23 @@ export default function SuccessStory() {
       </section>
 
       <Footer />
+    </>
+  );
+
+  // Logged-in brand → real brand header/nav via BrandLayout.
+  if (brandId) return <BrandLayout>{content}</BrandLayout>;
+
+  // Logged-out, or a logged-in creator (bare logo header, no signup buttons).
+  return (
+    <div className="min-h-screen bg-[#0A0A0F]" style={{ fontFamily: POPPINS }}>
+      <SuccessHeader loggedIn={loggedIn} />
+      {content}
     </div>
   );
 }
 
 // ── Page header (this page only) ──
-function SuccessHeader() {
+function SuccessHeader({ loggedIn = false }: { loggedIn?: boolean }) {
   const [choose, setChoose] = useState(false);
   return (
     <header className="sticky top-0 z-50 bg-[#0A0A0F]/95 backdrop-blur-md border-b border-white/5">
@@ -168,7 +187,8 @@ function SuccessHeader() {
           Collabry
         </Link>
 
-        {/* Desktop: two signup buttons */}
+        {/* Desktop: two signup buttons (logged-out only) */}
+        {!loggedIn && (
         <div className="hidden sm:flex items-center gap-3">
           <Link href="/signup-brand">
             <button className="text-white text-sm font-medium px-5 py-2.5 transition-colors hover:bg-[#d4156b]" style={{ background: PINK, borderRadius: "20px 20px 20px 0px" }}>
@@ -181,14 +201,17 @@ function SuccessHeader() {
             </button>
           </Link>
         </div>
+        )}
 
-        {/* Mobile: single Sign up → choice popup */}
+        {/* Mobile: single Sign up → choice popup (logged-out only) */}
+        {!loggedIn && (
         <button onClick={() => setChoose(true)} className="sm:hidden text-white text-sm font-semibold px-5 py-2 rounded-full" style={{ background: PINK }}>
           Sign up
         </button>
+        )}
       </div>
 
-      {choose && (
+      {!loggedIn && choose && (
         <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center" style={{ background: "rgba(0,0,0,0.75)" }}
           onClick={e => { if (e.target === e.currentTarget) setChoose(false); }}>
           <div className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl p-5" style={{ background: "#15151D", border: "1px solid rgba(255,255,255,0.12)" }}>
@@ -258,7 +281,7 @@ function CaseStudyBand({ story }: { story: Story }) {
           <h3 className="relative text-white font-bold leading-tight" style={{ fontSize: "clamp(22px, 3.2vw, 38px)" }}>{headline}</h3>
         )}
         {text && (
-          <p className="relative text-white/70 text-sm lg:text-[15px] leading-relaxed mt-4 max-w-2xl mx-auto">{text}</p>
+          <p className="relative text-white/70 text-sm lg:text-[15px] leading-relaxed mt-5 px-1 sm:px-4 text-justify">{text}</p>
         )}
       </div>
     </section>
@@ -335,10 +358,14 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
       else { try { v.currentTime = 0; void v.play(); } catch { /* ignore */ } }
     };
     const onError = () => { clearWatch(); if (autoAdvance) onAdvanceRef.current(); };
+    // Progressive start: begin as soon as enough is buffered (streams instead of
+    // waiting for the full file). The poster stays up until this fires.
+    const onCanPlay = () => { if (!saveData) v.play().then(() => setShowPlay(false)).catch(() => {}); };
 
     v.addEventListener("loadedmetadata", onMeta);
     v.addEventListener("ended", onEnded);
     v.addEventListener("error", onError);
+    v.addEventListener("canplay", onCanPlay);
 
     v.muted = muted;
     if (saveData) setShowPlay(true);
@@ -351,11 +378,19 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
       v.removeEventListener("loadedmetadata", onMeta);
       v.removeEventListener("ended", onEnded);
       v.removeEventListener("error", onError);
+      v.removeEventListener("canplay", onCanPlay);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story.id, autoAdvance, saveData]);
 
   const manualPlay = () => { const v = videoRef.current; if (v) v.play().then(() => setShowPlay(false)).catch(() => {}); };
+  // Click the video to pause; click again to resume.
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) v.play().then(() => setShowPlay(false)).catch(() => {});
+    else v.pause();
+  };
 
   // Ring geometry in viewBox units (0..100).
   const R = 46;
@@ -400,7 +435,8 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
         <div className="w-full h-full overflow-hidden rounded-[25px]" style={{ background: "#0d0d12" }}>
           <video ref={videoRef} src={story.videoUrl ?? undefined} poster={story.posterUrl ?? undefined}
             muted={muted} playsInline preload="auto" autoPlay={!saveData}
-            className="w-full h-full object-cover" />
+            onClick={togglePlay}
+            className="w-full h-full object-cover cursor-pointer" />
           {showPlay && (
             <button onClick={manualPlay} aria-label="Play"
               className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.35)" }}>

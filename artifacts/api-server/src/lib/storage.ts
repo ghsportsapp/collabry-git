@@ -94,27 +94,32 @@ export async function getSignedUploadUrl(input: {
   key: string;
   contentType: string;
   visibility: "public" | "private";
+  /** When set, signs a Cache-Control header the client MUST replay verbatim on the
+   *  PUT (e.g. "public, max-age=31536000, immutable" for immutable, hashed assets
+   *  so repeat views load from browser cache). */
+  cacheControl?: string;
   expiresSeconds?: number;
 }): Promise<{ uploadURL: string; objectPath: string }> {
   const bucket = input.visibility === "public" ? PUBLIC_BUCKET : PRIVATE_BUCKET;
+  // Keep these as SIGNED headers (not hoisted into the query string) so the client
+  // replays them exactly and the signature matches. x-amz-acl: Linode ignores a
+  // query-param ACL (object would upload private) and a hoisted ACL unsigns the
+  // client's header → 403. cache-control: must be replayed verbatim on the PUT.
+  const unhoist = new Set<string>();
+  if (input.visibility === "public") unhoist.add("x-amz-acl");
+  if (input.cacheControl) unhoist.add("cache-control");
   const uploadURL = await getSignedUrl(
     client(),
     new PutObjectCommand({
       Bucket: bucket,
       Key: input.key,
       ContentType: input.contentType,
+      ...(input.cacheControl ? { CacheControl: input.cacheControl } : {}),
       ...(input.visibility === "public" ? { ACL: "public-read" as const } : {}),
     }),
     {
       expiresIn: input.expiresSeconds ?? 15 * 60,
-      // Keep x-amz-acl a SIGNED HEADER instead of letting the presigner hoist it
-      // into the query string. Linode ignores a query-param ACL (the object
-      // would upload private), and a hoisted ACL also makes the client's
-      // x-amz-acl request header unsigned → 403. Unhoisted, it lands in
-      // X-Amz-SignedHeaders and the client replays `x-amz-acl: public-read`.
-      ...(input.visibility === "public"
-        ? { unhoistableHeaders: new Set(["x-amz-acl"]) }
-        : {}),
+      ...(unhoist.size > 0 ? { unhoistableHeaders: unhoist } : {}),
     }
   );
   const objectPath =

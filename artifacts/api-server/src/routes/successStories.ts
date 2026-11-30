@@ -27,6 +27,8 @@ const STAT_KEYS = [
 
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 const ALLOWED_VIDEO = new Set(["video/mp4"]);
+// Immutable cache for uploaded videos (unique key per upload → safe to cache hard).
+const VIDEO_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 // Normalize admin-entered detail pairs into a clean, bounded {label, answer}[].
 function sanitizeDetails(raw: unknown): Array<{ label: string; answer: string }> {
@@ -218,12 +220,16 @@ router.post("/admin/success-stories/video-url", async (req: Request, res: Respon
   }
   try {
     // Key prefix is fixed server-side — the client cannot choose an arbitrary key.
+    // Immutable cache: each upload has a unique key, so long-lived caching is safe
+    // and makes repeat views load instantly. The client MUST replay cacheControl
+    // verbatim on the PUT (returned below) or the signature won't match.
     const { uploadURL, objectPath } = await getSignedUploadUrl({
       key: `success-story-video/${randomUUID()}.mp4`,
       contentType,
       visibility: "public",
+      cacheControl: VIDEO_CACHE_CONTROL,
     });
-    res.json({ uploadURL, objectPath });
+    res.json({ uploadURL, objectPath, cacheControl: VIDEO_CACHE_CONTROL });
   } catch (error) {
     req.log.error({ err: error }, "Success story video presign failed");
     res.status(500).json({ error: "Could not start the upload" });

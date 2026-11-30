@@ -58,14 +58,17 @@ export async function uploadVideoViaPresign(opts: {
     const j = (await presign.json().catch(() => ({}))) as { error?: string };
     throw new Error(j.error || "Could not start the upload");
   }
-  const { uploadURL, objectPath } = (await presign.json()) as { uploadURL: string; objectPath: string };
+  const { uploadURL, objectPath, cacheControl } = (await presign.json()) as { uploadURL: string; objectPath: string; cacheControl?: string };
 
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadURL);
-    // Must replay the signed x-amz-acl header, and the object must be public.
+    // Must replay the signed headers verbatim or the signature won't match. The
+    // object must be public; cacheControl (when the presign signed one) is replayed
+    // exactly so browsers can cache the immutable asset.
     xhr.setRequestHeader("Content-Type", opts.file.type);
     xhr.setRequestHeader("x-amz-acl", "public-read");
+    if (cacheControl) xhr.setRequestHeader("Cache-Control", cacheControl);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && opts.onProgress) opts.onProgress(Math.round((e.loaded / e.total) * 100));
     };
