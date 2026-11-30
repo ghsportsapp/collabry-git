@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight, Volume2, VolumeX, Play, X } from "lucide-react";
 import Footer from "@/components/landing/Footer";
+import Header from "@/components/landing/Header";
 import { BrandLayout } from "@/components/BrandLayout";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
@@ -166,10 +167,11 @@ export default function SuccessStory() {
   // Logged-in brand → real brand header/nav via BrandLayout.
   if (brandId) return <BrandLayout>{content}</BrandLayout>;
 
-  // Logged-out, or a logged-in creator (bare logo header, no signup buttons).
+  // Logged-out → the SAME header as the main landing page. Logged-in creator →
+  // the bare-logo header (no signup buttons), unchanged.
   return (
     <div className="min-h-screen bg-[#0A0A0F]" style={{ fontFamily: POPPINS }}>
-      <SuccessHeader loggedIn={loggedIn} />
+      {loggedIn ? <SuccessHeader loggedIn /> : <Header />}
       {content}
     </div>
   );
@@ -326,6 +328,10 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
   const [showPlay, setShowPlay] = useState(false);
   const rafRef = useRef<number | undefined>(undefined);
   const watchdogRef = useRef<number | undefined>(undefined);
+  // Set when the viewer MANUALLY pauses. While true, all automatic playback is
+  // suppressed (canplay auto-start + any play()) and the auto-advance watchdog
+  // never advances — so a pause stays paused until a manual resume or prev/next.
+  const userPausedRef = useRef(false);
   const onAdvanceRef = useRef(onAdvance);
   useEffect(() => { onAdvanceRef.current = onAdvance; });
 
@@ -336,6 +342,7 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
     if (!v) return;
     setProgress(0);
     setShowPlay(false);
+    userPausedRef.current = false; // fresh story (incl. prev/next) → clear any hold
     let cancelled = false;
 
     const tick = () => {
@@ -349,7 +356,9 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
     const onMeta = () => {
       clearWatch();
       if (autoAdvance && isFinite(v.duration) && v.duration > 0) {
-        watchdogRef.current = window.setTimeout(() => onAdvanceRef.current(), (v.duration + 2) * 1000);
+        // Fallback for a missing 'ended'. Never advances while the viewer is
+        // holding a manual pause — once they resume, 'ended' handles the advance.
+        watchdogRef.current = window.setTimeout(() => { if (!userPausedRef.current) onAdvanceRef.current(); }, (v.duration + 2) * 1000);
       }
     };
     const onEnded = () => {
@@ -360,7 +369,7 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
     const onError = () => { clearWatch(); if (autoAdvance) onAdvanceRef.current(); };
     // Progressive start: begin as soon as enough is buffered (streams instead of
     // waiting for the full file). The poster stays up until this fires.
-    const onCanPlay = () => { if (!saveData) v.play().then(() => setShowPlay(false)).catch(() => {}); };
+    const onCanPlay = () => { if (!saveData && !userPausedRef.current) v.play().then(() => setShowPlay(false)).catch(() => {}); };
 
     v.addEventListener("loadedmetadata", onMeta);
     v.addEventListener("ended", onEnded);
@@ -383,13 +392,14 @@ function StoryVideo({ story, muted, autoAdvance, saveData, reducedMotion, onAdva
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story.id, autoAdvance, saveData]);
 
-  const manualPlay = () => { const v = videoRef.current; if (v) v.play().then(() => setShowPlay(false)).catch(() => {}); };
-  // Click the video to pause; click again to resume.
+  // Tap-to-play overlay (autoplay blocked / saveData) is a user gesture → clear hold.
+  const manualPlay = () => { const v = videoRef.current; if (v) { userPausedRef.current = false; v.play().then(() => setShowPlay(false)).catch(() => {}); } };
+  // Click the video to pause; click again to resume. A manual pause is "held".
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) v.play().then(() => setShowPlay(false)).catch(() => {});
-    else v.pause();
+    if (v.paused) { userPausedRef.current = false; v.play().then(() => setShowPlay(false)).catch(() => {}); }
+    else { userPausedRef.current = true; v.pause(); }
   };
 
   // Ring geometry in viewBox units (0..100).

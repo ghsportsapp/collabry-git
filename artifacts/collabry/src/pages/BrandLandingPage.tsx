@@ -183,8 +183,10 @@ function HeroSection({ c, showCta, hideHeadingOnDesktop = false }: { c: ReturnTy
           {tagline}
         </p>
 
-        {/* CTA Buttons — primary signup + success stories (50/50 desktop, stacked mobile) */}
-        {showCta ? (
+        {/* CTA Buttons — primary signup + success stories (50/50 desktop, stacked
+            mobile). Only when there's no hero banner; with banners the pair renders
+            inside the banner overlay instead (HeroBannerCarousel secondaryCta). */}
+        {showCta && (
           <div className="flex flex-col sm:flex-row gap-3 mb-8 max-w-xl mx-auto">
             <Link href="/signup-brand" className="flex-1">
               <button
@@ -197,17 +199,6 @@ function HeroSection({ c, showCta, hideHeadingOnDesktop = false }: { c: ReturnTy
             <Link href="/success-story" className="flex-1">
               <button
                 className="w-full px-7 py-3 lg:py-4 font-semibold rounded-xl transition-all cursor-pointer hover:bg-[#E14F69]/10"
-                style={{ background: "transparent", color: PINK, border: "1px solid rgba(225,79,105,0.5)", fontFamily: POPPINS, fontSize: "1rem" }}
-              >
-                See Our Success Stories
-              </button>
-            </Link>
-          </div>
-        ) : (
-          <div className="mb-8">
-            <Link href="/success-story">
-              <button
-                className="w-auto px-7 py-2.5 lg:py-3 font-semibold rounded-xl transition-all cursor-pointer hover:bg-[#E14F69]/10"
                 style={{ background: "transparent", color: PINK, border: "1px solid rgba(225,79,105,0.5)", fontFamily: POPPINS, fontSize: "1rem" }}
               >
                 See Our Success Stories
@@ -311,6 +302,7 @@ export default function BrandLandingPage() {
           banners={banners}
           ctaLabel={c.get("brand.hero.cta_btn")}
           ctaLink="/signup-brand"
+          secondaryCta={{ label: "See Our Success Stories", link: "/success-story" }}
           onActiveDesktopChange={setHeroOverlayActive}
           overlayHeading={
             <h2 className="font-bold leading-tight text-[1.9rem] lg:text-[3rem]" style={{ fontFamily: "'Merriweather', serif" }}>

@@ -25,6 +25,9 @@ interface Props {
   banners: HeroBanner[];
   ctaLabel: string;
   ctaLink: string;
+  /** Optional secondary CTA rendered beside the primary as a 50/50 pair (desktop)
+   *  / stacked (mobile) — e.g. "See Our Success Stories". */
+  secondaryCta?: { label: string; link: string };
   /** Headline shown in the desktop overlay (over slides that have desktop media). */
   overlayHeading?: ReactNode;
   /** Tells the page whether the active slide uses the full-bleed desktop layout,
@@ -73,7 +76,7 @@ function useIsDesktop(): boolean {
   return is;
 }
 
-export default function HeroBannerCarousel({ banners, ctaLabel, ctaLink, overlayHeading, onActiveDesktopChange }: Props) {
+export default function HeroBannerCarousel({ banners, ctaLabel, ctaLink, secondaryCta, overlayHeading, onActiveDesktopChange }: Props) {
   const [active, setActive] = useState(0);
   const isDesktop = useIsDesktop();
   const mobileVideoRefs = useRef<(HTMLVideoElement | null)[]>([]);
@@ -380,14 +383,26 @@ export default function HeroBannerCarousel({ banners, ctaLabel, ctaLink, overlay
         {currentHasDesktop && (
           <div className="hidden lg:flex absolute inset-0 z-20 flex-col items-center justify-end text-center px-6 pb-14 pointer-events-none">
             {overlayHeading && <div className="max-w-[900px] mb-5" style={{ textShadow: "0 2px 12px rgba(0,0,0,0.5)" }}>{overlayHeading}</div>}
-            <Link href={ctaLink}>
-              <button
-                className="pointer-events-auto px-10 py-4 text-white font-semibold rounded-xl transition-opacity cursor-pointer hover:opacity-90"
-                style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}
-              >
-                {ctaLabel}
-              </button>
-            </Link>
+            <div className="pointer-events-auto flex gap-3 w-full max-w-xl">
+              <Link href={ctaLink} className="flex-1">
+                <button
+                  className="w-full px-6 py-4 text-white font-semibold rounded-xl transition-opacity cursor-pointer hover:opacity-90"
+                  style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}
+                >
+                  {ctaLabel}
+                </button>
+              </Link>
+              {secondaryCta && (
+                <Link href={secondaryCta.link} className="flex-1">
+                  <button
+                    className="w-full px-6 py-4 font-semibold rounded-xl transition-colors cursor-pointer hover:bg-[#E14F69]/15"
+                    style={{ background: "rgba(10,10,15,0.55)", color: "#fff", border: "1px solid rgba(225,79,105,0.6)", fontFamily: POPPINS, fontSize: "1rem", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}
+                  >
+                    {secondaryCta.label}
+                  </button>
+                </Link>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -414,15 +429,27 @@ export default function HeroBannerCarousel({ banners, ctaLabel, ctaLink, overlay
           </div>
         )}
 
-        <div className={currentHasDesktop ? "lg:hidden" : undefined}>
-          <Link href={ctaLink}>
-            <button
-              className="px-7 py-2.5 lg:px-10 lg:py-4 text-white font-semibold rounded-xl transition-opacity cursor-pointer hover:opacity-90"
-              style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem" }}
-            >
-              {ctaLabel}
-            </button>
-          </Link>
+        <div className={`w-full max-w-xl ${currentHasDesktop ? "lg:hidden" : ""}`}>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <Link href={ctaLink} className="flex-1">
+              <button
+                className="w-full px-7 py-2.5 lg:py-4 text-white font-semibold rounded-xl transition-opacity cursor-pointer hover:opacity-90"
+                style={{ background: PINK, fontFamily: POPPINS, fontSize: "1rem" }}
+              >
+                {ctaLabel}
+              </button>
+            </Link>
+            {secondaryCta && (
+              <Link href={secondaryCta.link} className="flex-1">
+                <button
+                  className="w-full px-7 py-2.5 lg:py-4 font-semibold rounded-xl transition-colors cursor-pointer hover:bg-[#E14F69]/10"
+                  style={{ background: "transparent", color: PINK, border: "1px solid rgba(225,79,105,0.5)", fontFamily: POPPINS, fontSize: "1rem" }}
+                >
+                  {secondaryCta.label}
+                </button>
+              </Link>
+            )}
+          </div>
         </div>
       </div>
     </section>
