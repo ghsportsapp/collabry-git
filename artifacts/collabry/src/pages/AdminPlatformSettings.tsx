@@ -27,7 +27,7 @@ type CampaignSection = "settings" | "list";
 const CAMPAIGN_DEFAULTS = {
   min_campaign_days: "1", max_campaign_days: "30", default_campaign_days: "5",
   min_campaign_price: "100", max_campaign_slots: "50", campaign_credits_cost: "0",
-  campaign_approval_required: "false",
+  campaign_approval_required: "false", campaign_confirmation_hours: "72",
 };
 
 const BARTER_DEFAULTS = {
@@ -421,6 +421,7 @@ export default function AdminPlatformSettings() {
                       <NumInput label="Min price per creator ₹" value={campaignSettings.min_campaign_price} onChange={setCamp("min_campaign_price")} />
                       <NumInput label="Max slots per campaign" value={campaignSettings.max_campaign_slots} onChange={setCamp("max_campaign_slots")} />
                       <NumInput label="Credits required PER SLOT to post a campaign" value={campaignSettings.campaign_credits_cost} onChange={setCamp("campaign_credits_cost")} hint="Per slot — total = this × number of slots. 0 = no credits required." />
+                      <NumInput label="Creator confirmation window (hours)" value={campaignSettings.campaign_confirmation_hours} onChange={setCamp("campaign_confirmation_hours")} hint="Applies to paid + barter. Time a creator has to confirm a selection before it expires and the slot re-opens. Min 1." />
                     </div>
                     <div className="mt-2 mb-5">
                       <label className={labelClass}>Campaign approval required</label>

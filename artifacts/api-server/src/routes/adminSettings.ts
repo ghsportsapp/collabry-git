@@ -282,7 +282,7 @@ router.get("/platform-config/deal", async (_req: Request, res: Response): Promis
 const CAMPAIGN_KEYS = [
   "min_campaign_days", "max_campaign_days", "default_campaign_days",
   "min_campaign_price", "max_campaign_slots", "campaign_credits_cost",
-  "campaign_approval_required",
+  "campaign_approval_required", "campaign_confirmation_hours",
   "min_barter_days", "max_barter_days", "barter_credits_cost",
   "min_barter_product_value", "max_barter_slots",
 ];
@@ -290,7 +290,7 @@ const CAMPAIGN_KEYS = [
 const CAMPAIGN_DEFAULTS: Record<string, string> = {
   min_campaign_days: "1", max_campaign_days: "30", default_campaign_days: "5",
   min_campaign_price: "100", max_campaign_slots: "50", campaign_credits_cost: "0",
-  campaign_approval_required: "false",
+  campaign_approval_required: "false", campaign_confirmation_hours: "72",
   min_barter_days: "7", max_barter_days: "60", barter_credits_cost: "10",
   min_barter_product_value: "0", max_barter_slots: "20",
 };
@@ -308,6 +308,13 @@ router.patch("/admin/campaign-settings", async (req: Request, res: Response): Pr
   let creditCostChanged = false;
   for (const key of Object.keys(updates)) {
     if (!CAMPAIGN_KEYS.includes(key)) continue;
+    // Confirmation window must be a whole number of hours, at least 1.
+    if (key === "campaign_confirmation_hours") {
+      const h = parseInt(String(updates[key]), 10);
+      if (isNaN(h) || h < 1) { res.status(400).json({ error: "Confirmation window must be at least 1 hour" }); return; }
+      await setConfig(key, String(h));
+      continue;
+    }
     await setConfig(key, String(updates[key]));
     if (CREDIT_COST_KEYS.includes(key)) creditCostChanged = true;
   }

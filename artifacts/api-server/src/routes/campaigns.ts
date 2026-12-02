@@ -1746,6 +1746,148 @@ router.post("/admin/campaigns/:id/increase-slots", async (req: Request, res: Res
   finally { client.release(); }
 });
 
+// Admin: EDIT a paid campaign's details (campaign-management section via adminGuard).
+// PRICE + productRequired are editable ONLY while PENDING_APPROVAL; all other details
+// are editable on PENDING_APPROVAL/LIVE/HIDDEN/PAUSED. Never writes slotCount,
+// slotsFilled, status, credits*, creditSlotBasis, commissionRateAtCreation, liveAt,
+// expiresAt or admin/audit columns (except the lastEdited* audit + price→totalEscrow).
+// A Deal snapshots its own terms at confirm, so editing here never alters a created deal.
+router.post("/admin/campaigns/:id/edit", async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as any).adminId as string;
+  const { id } = req.params as Record<string, string>;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+
+  const cur = await pool.query(`SELECT status, "productRequired", "slotCount" FROM "Campaign" WHERE id=$1`, [id]);
+  if (!cur.rows[0]) { res.status(404).json({ error: "Campaign not found" }); return; }
+  const c = cur.rows[0];
+  const EDITABLE = ["PENDING_APPROVAL", "LIVE", "HIDDEN", "PAUSED"];
+  if (!EDITABLE.includes(c.status)) { res.status(409).json({ error: `Cannot edit a ${String(c.status).toLowerCase().replace(/_/g, " ")} campaign` }); return; }
+  const isPending = c.status === "PENDING_APPROVAL";
+
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  const set = (frag: string, val: unknown) => { vals.push(val); sets.push(frag.replace("$?", `$${vals.length}`)); };
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  const scan = (v: string) => CONTACT_REGEX.test(v);
+  let err: string | null = null;
+
+  if (has("name")) {
+    const name = String(body["name"] ?? "").trim();
+    if (!name) err = "Campaign name required"; else set(`"name"=$?`, name);
+  }
+  if (!err && has("brief")) {
+    const brief = String(body["brief"] ?? "").trim();
+    if (brief.length < 20) err = "Brief must be at least 20 characters";
+    else if (brief.length > 500) err = "Brief must not exceed 500 characters";
+    else if (scan(brief)) err = "Brief must not contain contact information (phone, email, links)";
+    else set(`"brief"=$?`, brief);
+  }
+  const reelScriptRaw = has("reelScript") ? body["reelScript"] : (has("script") ? body["script"] : undefined);
+  if (!err && reelScriptRaw !== undefined) {
+    const v = reelScriptRaw == null ? "" : String(reelScriptRaw).trim();
+    if (v && scan(v)) err = "Script must not contain contact information";
+    else set(`"reelScript"=$?`, v || null);
+  }
+  if (!err && has("keyMessage")) {
+    const v = body["keyMessage"] == null ? "" : String(body["keyMessage"]).trim();
+    if (v && scan(v)) err = "Key message must not contain contact information";
+    else set(`"keyMessage"=$?`, v || null);
+  }
+  if (!err && has("dosAndDonts")) {
+    const v = body["dosAndDonts"] == null ? "" : String(body["dosAndDonts"]).trim();
+    if (v && scan(v)) err = "Dos & Don'ts must not contain contact information";
+    else set(`"dosAndDonts"=$?`, v || null);
+  }
+  if (!err && has("productName")) set(`"productName"=$?`, body["productName"] ? String(body["productName"]).trim() : null);
+  if (!err && has("productDescription")) set(`"productDescription"=$?`, body["productDescription"] ? String(body["productDescription"]).trim() : null);
+  if (!err && has("productPhotos")) {
+    if (!Array.isArray(body["productPhotos"])) err = "productPhotos must be an array";
+    else set(`"productPhotos"=$?`, body["productPhotos"]);
+  }
+  if (!err && has("referenceVideoUrl")) {
+    const v = typeof body["referenceVideoUrl"] === "string" ? (body["referenceVideoUrl"] as string).trim().slice(0, 2000) : "";
+    set(`"referenceVideoUrl"=$?`, v || null);
+  }
+  if (!err && has("timelineDays")) {
+    const t = parseInt(String(body["timelineDays"]));
+    if (isNaN(t) || t < 7 || t > 15) err = "Content delivery timeline must be between 7 and 15 days";
+    else set(`"timelineDays"=$?`, t);
+  }
+  if (!err && has("deliveryWindowDays")) {
+    const d = parseInt(String(body["deliveryWindowDays"]));
+    if (isNaN(d) || d < 1) err = "Delivery window must be at least 1 day";
+    else set(`"deliveryWindowDays"=$?`, d);
+  }
+  if (!err && has("productDeliveryDays")) {
+    if (body["productDeliveryDays"] == null) set(`"productDeliveryDays"=$?`, null);
+    else { const pd = parseInt(String(body["productDeliveryDays"])); if (isNaN(pd) || pd < 1 || pd > 14) err = "Estimated product delivery days cannot exceed 14"; else set(`"productDeliveryDays"=$?`, pd); }
+  }
+  if (!err && has("followerSlabs")) {
+    if (!Array.isArray(body["followerSlabs"]) || (body["followerSlabs"] as unknown[]).length === 0) err = "At least one follower tier required";
+    else set(`"followerSlabs"=$?::jsonb`, JSON.stringify(body["followerSlabs"]));
+  }
+  if (!err && has("targetGender")) {
+    const g = String(body["targetGender"] ?? "").trim();
+    if (!g) err = "Target gender required"; else set(`"targetGender"=$?`, g);
+  }
+  if (!err && has("targetAge")) set(`"targetAge"=$?`, body["targetAge"] ? String(body["targetAge"]).trim() : null);
+  if (!err && has("targetLocation")) set(`"targetLocation"=$?`, body["targetLocation"] ? String(body["targetLocation"]).trim() : null);
+
+  // PENDING-only: price (+ totalEscrow recompute) and productRequired.
+  if (!err && has("pricePerCreator")) {
+    if (!isPending) err = "Price can only be edited while the campaign is pending approval";
+    else {
+      const price = parseFloat(String(body["pricePerCreator"]));
+      const minPrice = parseFloat(await getCfg("min_campaign_price", "100"));
+      if (isNaN(price) || price < 1) err = "Price per creator required";
+      else if (price < minPrice) err = `Minimum price is ₹${minPrice}`;
+      else { set(`"pricePerCreator"=$?`, price); set(`"totalEscrow"=$?`, price * (parseInt(String(c.slotCount)) || 0)); }
+    }
+  }
+  if (!err && has("productRequired")) {
+    if (!isPending) err = "Product-required can only be changed while the campaign is pending approval";
+    else set(`"productRequired"=$?`, !!body["productRequired"]);
+  }
+
+  const catsProvided = !err && has("categories") && Array.isArray(body["categories"]);
+  if (err) { res.status(400).json({ error: err }); return; }
+  if (sets.length === 0 && !catsProvided) { res.status(400).json({ error: "No editable changes provided" }); return; }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (sets.length > 0) {
+      vals.push(adminId);
+      const byIdx = vals.length;
+      vals.push(id);
+      const idIdx = vals.length;
+      const upd = await client.query(
+        `UPDATE "Campaign" SET ${sets.join(", ")}, "lastEditedBy"=$${byIdx}, "lastEditedAt"=NOW()
+         WHERE id=$${idIdx} AND status = ANY($${idIdx + 1}::text[]) RETURNING id`,
+        [...vals, EDITABLE]
+      );
+      if (upd.rowCount === 0) { await client.query("ROLLBACK"); res.status(409).json({ error: "Campaign status changed; reload and try again" }); return; }
+    } else {
+      // Categories-only edit still stamps the audit.
+      await client.query(`UPDATE "Campaign" SET "lastEditedBy"=$1,"lastEditedAt"=NOW() WHERE id=$2`, [adminId, id]);
+    }
+    if (catsProvided) {
+      const cats = body["categories"] as Array<{ categoryId: string; subcategoryId?: string | null }>;
+      await client.query(`DELETE FROM "CampaignCategory" WHERE "campaignId"=$1`, [id]);
+      for (const cat of cats) {
+        if (!cat?.categoryId) continue;
+        await client.query(
+          `INSERT INTO "CampaignCategory" (id,"campaignId","categoryId","subcategoryId") VALUES (gen_random_uuid()::text,$1,$2,$3)`,
+          [id, cat.categoryId, cat.subcategoryId ?? null]
+        );
+      }
+    }
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
+  finally { client.release(); }
+});
+
 /* ── Admin: view a campaign's applicants (read-only) ───────────────────────
    Reuses buildCreatorFilters + readPaging/pagedApplicants so filters and paging
    match the brand surfaces exactly. Selects only the fields ApplicantCard needs
@@ -2039,6 +2181,142 @@ router.post("/admin/barter/:id/increase-slots", async (req: Request, res: Respon
     if (upd.rowCount === 0) { await client.query("ROLLBACK"); res.status(409).json({ error: "Slot count changed concurrently; reload and try again" }); return; }
     await client.query("COMMIT");
     res.json({ ok: true, ...upd.rows[0] });
+  } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
+  finally { client.release(); }
+});
+
+// Admin: EDIT a barter campaign's details (campaign-management section). PRICE
+// (productValueInr) is editable ONLY while PENDING_APPROVAL; all other details are
+// editable on PENDING_APPROVAL/LIVE/HIDDEN/PAUSED. Never writes slotCount, slotsFilled,
+// status, credits*, creditSlotBasis, durationDays, liveAt/expiresAt or audit columns
+// (except lastEdited*). A Deal snapshots its own terms at confirm — edits don't touch it.
+router.post("/admin/barter/:id/edit", async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as any).adminId as string;
+  const { id } = req.params as Record<string, string>;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+
+  const cur = await pool.query(`SELECT status FROM "BarterCampaign" WHERE id=$1`, [id]);
+  if (!cur.rows[0]) { res.status(404).json({ error: "Campaign not found" }); return; }
+  const b = cur.rows[0];
+  const EDITABLE = ["PENDING_APPROVAL", "LIVE", "HIDDEN", "PAUSED"];
+  if (!EDITABLE.includes(b.status)) { res.status(409).json({ error: `Cannot edit a ${String(b.status).toLowerCase().replace(/_/g, " ")} campaign` }); return; }
+  const isPending = b.status === "PENDING_APPROVAL";
+
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  const set = (frag: string, val: unknown) => { vals.push(val); sets.push(frag.replace("$?", `$${vals.length}`)); };
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  const scan = (v: string) => CONTACT_REGEX.test(v);
+  let err: string | null = null;
+
+  if (has("name")) {
+    const name = String(body["name"] ?? "").trim();
+    if (!name) err = "Campaign name required"; else set(`"name"=$?`, name);
+  }
+  if (!err && has("contentRequirements")) {
+    const v = String(body["contentRequirements"] ?? "").trim();
+    if (!v) err = "Content requirements required";
+    else if (scan(v)) err = "Content requirements must not contain contact information";
+    else set(`"contentRequirements"=$?`, v);
+  }
+  if (!err && has("script")) {
+    const v = body["script"] == null ? "" : String(body["script"]).trim();
+    if (v && scan(v)) err = "Script must not contain contact information";
+    else set(`"script"=$?`, v || null);
+  }
+  if (!err && has("keyMessage")) {
+    const v = body["keyMessage"] == null ? "" : String(body["keyMessage"]).trim();
+    if (v && scan(v)) err = "Key message must not contain contact information";
+    else set(`"keyMessage"=$?`, v || null);
+  }
+  if (!err && has("dosAndDonts")) {
+    const v = body["dosAndDonts"] == null ? "" : String(body["dosAndDonts"]).trim();
+    if (v && scan(v)) err = "Dos & Don'ts must not contain contact information";
+    else set(`"dosAndDonts"=$?`, v || null);
+  }
+  if (!err && has("productName")) {
+    const v = String(body["productName"] ?? "").trim();
+    if (!v) err = "Product name required"; else set(`"productName"=$?`, v);
+  }
+  if (!err && has("productDescription")) {
+    const v = String(body["productDescription"] ?? "").trim();
+    if (!v) err = "Product description required"; else set(`"productDescription"=$?`, v);
+  }
+  if (!err && has("productPhotos")) {
+    if (!Array.isArray(body["productPhotos"]) || (body["productPhotos"] as unknown[]).length === 0) err = "At least one product photo required";
+    else set(`"productPhotos"=$?`, body["productPhotos"]);
+  }
+  if (!err && has("referenceVideoUrl")) {
+    const v = typeof body["referenceVideoUrl"] === "string" ? (body["referenceVideoUrl"] as string).trim().slice(0, 2000) : "";
+    set(`"referenceVideoUrl"=$?`, v || null);
+  }
+  if (!err && has("timelineDays")) {
+    const t = parseInt(String(body["timelineDays"]));
+    if (isNaN(t) || t < 7 || t > 14) err = "Content delivery timeline must be between 7 and 14 days";
+    else set(`"timelineDays"=$?`, t);
+  }
+  if (!err && has("deliveryWindowDays")) {
+    const d = parseInt(String(body["deliveryWindowDays"]));
+    if (isNaN(d) || d < 1) err = "Delivery window must be at least 1 day";
+    else set(`"deliveryWindowDays"=$?`, d);
+  }
+  if (!err && has("followerSlabs")) {
+    if (!Array.isArray(body["followerSlabs"]) || (body["followerSlabs"] as unknown[]).length === 0) err = "At least one follower tier required";
+    else set(`"followerSlabs"=$?::jsonb`, JSON.stringify(body["followerSlabs"]));
+  }
+  if (!err && has("targetGender")) {
+    const g = String(body["targetGender"] ?? "").trim();
+    if (!g) err = "Target gender required"; else set(`"targetGender"=$?`, g);
+  }
+  if (!err && has("targetAge")) set(`"targetAge"=$?`, body["targetAge"] ? String(body["targetAge"]).trim() : null);
+  if (!err && has("targetLocation")) set(`"targetLocation"=$?`, body["targetLocation"] ? String(body["targetLocation"]).trim() : null);
+
+  // PENDING-only: product value (barter "price").
+  if (!err && has("productValueInr")) {
+    if (!isPending) err = "Product value can only be edited while the campaign is pending approval";
+    else {
+      const val = parseFloat(String(body["productValueInr"]));
+      const minValue = parseFloat(await getCfg("min_barter_product_value", "100"));
+      if (isNaN(val) || val < 1) err = "Product value required";
+      else if (val < minValue) err = `Minimum product value is ₹${minValue}`;
+      else set(`"productValueInr"=$?`, val);
+    }
+  }
+
+  const catsProvided = !err && has("categories") && Array.isArray(body["categories"]);
+  if (err) { res.status(400).json({ error: err }); return; }
+  if (sets.length === 0 && !catsProvided) { res.status(400).json({ error: "No editable changes provided" }); return; }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (sets.length > 0) {
+      vals.push(adminId);
+      const byIdx = vals.length;
+      vals.push(id);
+      const idIdx = vals.length;
+      const upd = await client.query(
+        `UPDATE "BarterCampaign" SET ${sets.join(", ")}, "lastEditedBy"=$${byIdx}, "lastEditedAt"=NOW()
+         WHERE id=$${idIdx} AND status = ANY($${idIdx + 1}::text[]) RETURNING id`,
+        [...vals, EDITABLE]
+      );
+      if (upd.rowCount === 0) { await client.query("ROLLBACK"); res.status(409).json({ error: "Campaign status changed; reload and try again" }); return; }
+    } else {
+      await client.query(`UPDATE "BarterCampaign" SET "lastEditedBy"=$1,"lastEditedAt"=NOW() WHERE id=$2`, [adminId, id]);
+    }
+    if (catsProvided) {
+      const cats = body["categories"] as Array<{ categoryId: string; subcategoryId?: string | null }>;
+      await client.query(`DELETE FROM "BarterCategory" WHERE "barterId"=$1`, [id]);
+      for (const cat of cats) {
+        if (!cat?.categoryId) continue;
+        await client.query(
+          `INSERT INTO "BarterCategory" (id,"barterId","categoryId","subcategoryId") VALUES (gen_random_uuid()::text,$1,$2,$3)`,
+          [id, cat.categoryId, cat.subcategoryId ?? null]
+        );
+      }
+    }
+    await client.query("COMMIT");
+    res.json({ ok: true });
   } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
   finally { client.release(); }
 });

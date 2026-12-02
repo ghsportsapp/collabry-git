@@ -25,6 +25,29 @@ function StatusBadge({ status }: { status: string }) {
   return <span className="px-2 py-0.5 rounded-full text-xs font-semibold" style={{ color: s.color, background: s.bg, fontFamily: POPPINS }}>{s.label}</span>;
 }
 
+// Module-level so they keep a stable identity across renders (inline-defined
+// inputs would remount and drop focus on every keystroke).
+const EDIT_LBL = { color: "rgba(255,255,255,0.55)", fontFamily: POPPINS } as const;
+const EDIT_INPUT = { background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", fontFamily: POPPINS } as const;
+function EditField({ label, value, onChange, type = "text", disabled = false }: { label: string; value: string; onChange: (v: string) => void; type?: string; disabled?: boolean }) {
+  return (
+    <div>
+      <label className="text-[10px] mb-0.5 block" style={EDIT_LBL}>{label}</label>
+      <input type={type} value={value} disabled={disabled} onChange={e => onChange(e.target.value)}
+        className="w-full rounded-lg px-2.5 py-2 text-xs text-white outline-none disabled:opacity-40" style={EDIT_INPUT} />
+    </div>
+  );
+}
+function EditArea({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div>
+      <label className="text-[10px] mb-0.5 block" style={EDIT_LBL}>{label}</label>
+      <textarea value={value} onChange={e => onChange(e.target.value)} rows={3}
+        className="w-full rounded-lg px-2.5 py-2 text-xs text-white outline-none resize-none" style={EDIT_INPUT} />
+    </div>
+  );
+}
+
 export default function AdminCampaigns({ embedded = false }: { embedded?: boolean } = {}) {
   const { adminFetch, adminId } = useAdminAuth();
   const [, navigate] = useLocation();
@@ -43,6 +66,9 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
   const [refVideoInput, setRefVideoInput] = useState("");
   const [slotInput, setSlotInput] = useState("");
   const [maxSlots, setMaxSlots] = useState<number | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState<any>({});
+  const [editSaving, setEditSaving] = useState(false);
 
   useEffect(() => { if (!adminId) navigate("/admin-collabryangad/login"); }, [adminId]);
 
@@ -68,7 +94,44 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
 
   const loadDetail = async (id: string) => {
     const r = await adminFetch(`/api/admin/campaigns/${id}`);
-    if (r.ok) { const d = await r.json(); setSelectedCamp(d); setRefVideoInput(d.referenceVideoUrl ?? ""); setSlotInput(String((d.slotCount ?? 0) + 1)); setShowRejectForm(false); setShowHoldForm(false); }
+    if (r.ok) {
+      const d = await r.json();
+      setSelectedCamp(d); setRefVideoInput(d.referenceVideoUrl ?? ""); setSlotInput(String((d.slotCount ?? 0) + 1));
+      setShowRejectForm(false); setShowHoldForm(false); setEditOpen(false);
+      setEditForm({
+        name: d.name ?? "", brief: d.brief ?? "", reelScript: d.reelScript ?? "",
+        keyMessage: d.keyMessage ?? "", dosAndDonts: d.dosAndDonts ?? "",
+        productName: d.productName ?? "", productDescription: d.productDescription ?? "",
+        timelineDays: String(d.timelineDays ?? ""), deliveryWindowDays: String(d.deliveryWindowDays ?? ""),
+        productDeliveryDays: d.productDeliveryDays != null ? String(d.productDeliveryDays) : "",
+        targetGender: d.targetGender ?? "", targetAge: d.targetAge ?? "", targetLocation: d.targetLocation ?? "",
+        pricePerCreator: String(d.pricePerCreator ?? ""), productRequired: !!d.productRequired,
+      });
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!selectedCamp) return;
+    setEditSaving(true);
+    const pending = selectedCamp.status === "PENDING_APPROVAL";
+    const payload: any = {
+      name: editForm.name, brief: editForm.brief, reelScript: editForm.reelScript,
+      keyMessage: editForm.keyMessage, dosAndDonts: editForm.dosAndDonts,
+      productName: editForm.productName, productDescription: editForm.productDescription,
+      timelineDays: editForm.timelineDays, deliveryWindowDays: editForm.deliveryWindowDays,
+      productDeliveryDays: editForm.productDeliveryDays === "" ? null : editForm.productDeliveryDays,
+      targetGender: editForm.targetGender, targetAge: editForm.targetAge, targetLocation: editForm.targetLocation,
+    };
+    // Price + productRequired only while pending (backend also enforces this).
+    if (pending) { payload.pricePerCreator = editForm.pricePerCreator; payload.productRequired = editForm.productRequired; }
+    try {
+      const r = await adminFetch(`/api/admin/campaigns/${selectedCamp.id}/edit`, { method: "POST", body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (r.ok) { setMsg({ text: "Campaign details updated.", ok: true }); setEditOpen(false); await loadDetail(selectedCamp.id); load(); }
+      else { setMsg({ text: d.error ?? "Edit failed", ok: false }); }
+    } catch { setMsg({ text: "Error occurred", ok: false }); }
+    setEditSaving(false);
+    setTimeout(() => setMsg({ text: "", ok: true }), 5000);
   };
 
   const doAction = async (action: string, payload?: any) => {
@@ -210,6 +273,60 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
                     </div>
                   );
                 })()}
+
+                {/* Edit details — admin-only. Price + productRequired locked unless PENDING */}
+                {["PENDING_APPROVAL","LIVE","HIDDEN","PAUSED"].includes(selectedCamp.status) && (
+                  <div className="rounded-xl" style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.10)" }}>
+                    <button onClick={() => setEditOpen(o => !o)}
+                      className="w-full flex items-center justify-between px-3 py-2.5 text-left">
+                      <span className="text-white text-xs font-semibold uppercase tracking-wide" style={{ fontFamily: POPPINS }}>Edit Details</span>
+                      <span className="text-white/60 text-xs">{editOpen ? "Close ▲" : "Open ▼"}</span>
+                    </button>
+                    {editOpen && (
+                      <div className="px-3 pb-3 space-y-3">
+                        <EditField label="Campaign name" value={editForm.name ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, name: v }))} />
+                        <EditArea label="Brief (20–500 chars, no contact info)" value={editForm.brief ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, brief: v }))} />
+                        <EditArea label="Reel script" value={editForm.reelScript ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, reelScript: v }))} />
+                        <EditArea label="Key message" value={editForm.keyMessage ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, keyMessage: v }))} />
+                        <EditArea label="Dos & Don'ts" value={editForm.dosAndDonts ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, dosAndDonts: v }))} />
+                        <EditField label="Product name" value={editForm.productName ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, productName: v }))} />
+                        <EditArea label="Product description" value={editForm.productDescription ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, productDescription: v }))} />
+                        <div className="grid grid-cols-2 gap-2">
+                          <EditField label="Timeline (7–15 days)" type="number" value={editForm.timelineDays ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, timelineDays: v }))} />
+                          <EditField label="Delivery window (days)" type="number" value={editForm.deliveryWindowDays ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, deliveryWindowDays: v }))} />
+                          <EditField label="Product delivery (≤14 days)" type="number" value={editForm.productDeliveryDays ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, productDeliveryDays: v }))} />
+                          <EditField label="Target gender" value={editForm.targetGender ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, targetGender: v }))} />
+                          <EditField label="Target age" value={editForm.targetAge ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, targetAge: v }))} />
+                          <EditField label="Target location" value={editForm.targetLocation ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, targetLocation: v }))} />
+                        </div>
+                        {/* Price + productRequired — PENDING only */}
+                        {(() => { const pending = selectedCamp.status === "PENDING_APPROVAL"; return (
+                          <div className="rounded-lg p-2.5" style={{ background: pending ? "rgba(16,185,129,0.06)" : "rgba(255,255,255,0.03)", border: `1px solid ${pending ? "rgba(16,185,129,0.2)" : "rgba(255,255,255,0.08)"}` }}>
+                            <p className="text-[10px] mb-2" style={{ color: pending ? "rgba(52,211,153,0.9)" : "rgba(255,255,255,0.4)", fontFamily: POPPINS }}>
+                              {pending ? "Editable only while pending approval" : "Price & product-required are locked once live"}
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <EditField label="Price / creator ₹" type="number" disabled={!pending} value={editForm.pricePerCreator ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, pricePerCreator: v }))} />
+                              <div>
+                                <label className="text-[10px] mb-0.5 block" style={EDIT_LBL}>Product required</label>
+                                <select disabled={!pending} value={editForm.productRequired ? "yes" : "no"} onChange={e => setEditForm((f: any) => ({ ...f, productRequired: e.target.value === "yes" }))}
+                                  className="w-full rounded-lg px-2.5 py-2 text-xs text-white outline-none disabled:opacity-40" style={EDIT_INPUT}>
+                                  <option value="no" style={{ background: "#1a1a2e" }}>No</option>
+                                  <option value="yes" style={{ background: "#1a1a2e" }}>Yes</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        ); })()}
+                        <button onClick={saveEdit} disabled={editSaving}
+                          className="w-full py-2 rounded-lg text-white text-xs font-semibold disabled:opacity-50"
+                          style={{ background: PINK, fontFamily: POPPINS }}>
+                          {editSaving ? "Saving…" : "Save Details"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Key metrics grid */}
                 <div className="grid grid-cols-2 gap-x-5 gap-y-3">
