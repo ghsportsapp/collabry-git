@@ -22,10 +22,22 @@ export default function AdminBarter({ embedded = false }: { embedded?: boolean }
   const [showApplicants, setShowApplicants] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [refVideoInput, setRefVideoInput] = useState("");
+  const [slotInput, setSlotInput] = useState("");
+  const [maxSlots, setMaxSlots] = useState<number | null>(null);
 
   useEffect(() => { if (!adminId) navigate("/admin-collabryangad/login"); }, [adminId]);
-  // Sync the editable URL field to whichever barter campaign is open.
-  useEffect(() => { setRefVideoInput(selected?.referenceVideoUrl ?? ""); }, [selected?.id]);
+  // Sync the editable fields to whichever barter campaign is open.
+  useEffect(() => {
+    setRefVideoInput(selected?.referenceVideoUrl ?? "");
+    setSlotInput(selected ? String((parseInt(String(selected.slotCount ?? 0)) || 0) + 1) : "");
+  }, [selected?.id]);
+
+  // Max-slots cap (hint only — admins may exceed it).
+  useEffect(() => {
+    if (!adminId) return;
+    adminFetch(`/api/admin/campaign-settings`).then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.max_barter_slots) setMaxSlots(parseInt(d.max_barter_slots)); }).catch(() => {});
+  }, [adminId, adminFetch]);
 
   const load = useCallback(async () => {
     setBarters(null);
@@ -58,6 +70,25 @@ export default function AdminBarter({ embedded = false }: { embedded?: boolean }
       } else {
         setMsg({ text: d.error ?? "Action failed", ok: false });
       }
+    } catch { setMsg({ text: "Error occurred", ok: false }); }
+    setActionLoading(false);
+    setTimeout(() => setMsg(null), 5000);
+  };
+
+  // Increase slots without closing the detail panel. Increase-only, credit-neutral.
+  const increaseBarterSlots = async (newValue: number) => {
+    if (!selected) return;
+    setActionLoading(true);
+    try {
+      const r = await adminFetch(`/api/admin/barter/${selected.id}/increase-slots`, {
+        method: "POST", body: JSON.stringify({ slotCount: newValue }),
+      });
+      const d = await r.json();
+      if (r.ok) {
+        setMsg({ text: `Slots increased to ${d.slotCount}. No credits charged.`, ok: true });
+        setSelected((prev: any) => prev ? { ...prev, slotCount: d.slotCount, slotsFilled: d.slotsFilled, status: d.status } : prev);
+        setBarters(prev => prev ? prev.map((b: any) => b.id === selected.id ? { ...b, slotCount: d.slotCount, slotsFilled: d.slotsFilled, status: d.status } : b) : prev);
+      } else setMsg({ text: d.error ?? "Failed to increase slots", ok: false });
     } catch { setMsg({ text: "Error occurred", ok: false }); }
     setActionLoading(false);
     setTimeout(() => setMsg(null), 5000);
@@ -198,11 +229,42 @@ export default function AdminBarter({ embedded = false }: { embedded?: boolean }
                     <Users className="w-4 h-4" /> View Applicants{typeof selected.totalApps === "number" ? ` (${selected.totalApps})` : ""}
                   </button>
 
+                  {/* Increase slots — admin-only; increase-only, credit-neutral */}
+                  {["PENDING_APPROVAL","CREDIT_HOLD","LIVE","HIDDEN","PAUSED"].includes(selected.status) && (() => {
+                    const cur = parseInt(String(selected.slotCount ?? 0)) || 0;
+                    const next = parseInt(slotInput);
+                    const valid = Number.isInteger(next) && next > cur;
+                    return (
+                      <div className="rounded-xl p-3" style={{ background: "rgba(59,130,246,0.06)", border: "1px solid rgba(59,130,246,0.18)" }}>
+                        <p className="text-[10px] mb-1 font-semibold uppercase tracking-wide" style={{ color: "rgba(147,197,253,0.9)", fontFamily: POPPINS }}>Increase Slots</p>
+                        <p className="text-white/55 text-[10px] mb-2" style={{ fontFamily: POPPINS }}>
+                          Current: {selected.slotsFilled ?? 0} filled / {cur} total. Increase-only — no credits charged for the added slots.
+                        </p>
+                        <div className="flex gap-2">
+                          <input type="number" value={slotInput} min={cur + 1} onChange={e => setSlotInput(e.target.value)}
+                            className="w-20 px-2 py-1.5 rounded-lg text-white text-xs outline-none text-center"
+                            style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)", fontFamily: POPPINS }} />
+                          <button onClick={() => { if (valid) increaseBarterSlots(next); }}
+                            disabled={actionLoading || !valid}
+                            className="flex-1 py-1.5 rounded-lg text-white text-xs font-semibold disabled:opacity-40"
+                            style={{ background: "rgba(59,130,246,0.25)", border: "1px solid rgba(59,130,246,0.4)", fontFamily: POPPINS }}>
+                            Increase to {Number.isInteger(next) ? next : "—"}
+                          </button>
+                        </div>
+                        {maxSlots !== null && (
+                          <p className="text-white/45 text-[10px] mt-1.5" style={{ fontFamily: POPPINS }}>
+                            Creation cap is {maxSlots} slots{next > maxSlots ? " — you're exceeding it (admin override)." : "."}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Key metrics grid */}
                   <div className="grid grid-cols-2 gap-x-5 gap-y-3">
                     {([
                       ["Content Type", selected.contentType ?? "—"],
-                      ["Slots", `${selected.slotCount ?? "—"}`],
+                      ["Slots", `${selected.slotsFilled ?? 0} / ${selected.slotCount ?? "—"}`],
                       ["Product Name", selected.productName ?? "—"],
                       ["Product Value", `₹${parseFloat(selected.productValueInr ?? 0).toLocaleString("en-IN")}`],
                       ["Timeline", selected.timelineDays ? `${selected.timelineDays} days` : "—"],

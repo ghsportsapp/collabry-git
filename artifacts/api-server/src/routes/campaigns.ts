@@ -1680,6 +1680,55 @@ router.post("/admin/campaigns/:id/reference-video", async (req: Request, res: Re
   res.json({ ok: true, referenceVideoUrl: url || null });
 });
 
+// Admin: INCREASE a paid campaign's slot count (campaign-management section via
+// adminGuard prefix). Increase-only — the new value must be strictly greater.
+// Credit-neutral: freezes creditSlotBasis so the posting charge stays at the
+// originally-committed slots (admin-added slots are free); never charges/refunds
+// here. Recomputes totalEscrow (cosmetic). Re-opens a capacity-full HIDDEN
+// campaign to LIVE. PENDING/CREDIT_HOLD/PAUSED keep their status.
+router.post("/admin/campaigns/:id/increase-slots", async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as any).adminId as string;
+  const { id } = req.params as Record<string, string>;
+  const raw = (req.body ?? {}).slotCount;
+  const newValue = typeof raw === "number" ? raw : parseInt(String(raw ?? ""), 10);
+  if (!Number.isInteger(newValue) || newValue < 1) { res.status(400).json({ error: "A whole-number slot count is required" }); return; }
+
+  const ALLOWED = ["PENDING_APPROVAL", "CREDIT_HOLD", "LIVE", "HIDDEN", "PAUSED"];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query(
+      `SELECT id, status, "slotCount", "slotsFilled", "expiresAt", "pricePerCreator" FROM "Campaign" WHERE id=$1 FOR UPDATE`,
+      [id]
+    );
+    if (!cur.rows[0]) { await client.query("ROLLBACK"); res.status(404).json({ error: "Campaign not found" }); return; }
+    const c = cur.rows[0];
+    if (!ALLOWED.includes(c.status)) { await client.query("ROLLBACK"); res.status(409).json({ error: `Cannot increase slots on a ${String(c.status).toLowerCase().replace(/_/g, " ")} campaign` }); return; }
+    if (c.expiresAt && new Date(c.expiresAt) <= new Date()) { await client.query("ROLLBACK"); res.status(409).json({ error: "Campaign has expired" }); return; }
+    const current = parseInt(String(c.slotCount)) || 0;
+    if (newValue <= current) { await client.query("ROLLBACK"); res.status(400).json({ error: `New slot count must be greater than the current ${current}` }); return; }
+
+    // Monotonic + concurrency-safe: the WHERE guard re-asserts strict-greater under
+    // the row lock, so two concurrent admins resolve to the larger value.
+    const upd = await client.query(
+      `UPDATE "Campaign"
+         SET "creditSlotBasis" = COALESCE("creditSlotBasis", "slotCount"),
+             "slotCount" = $2,
+             "totalEscrow" = "pricePerCreator" * $2,
+             "slotIncreasedBy" = $3,
+             "slotIncreasedAt" = NOW(),
+             status = CASE WHEN status='HIDDEN' AND "slotsFilled" < $2 THEN 'LIVE' ELSE status END
+       WHERE id=$1 AND status = ANY($4::text[]) AND "slotCount" < $2
+       RETURNING "slotCount", "slotsFilled", status, "creditSlotBasis"`,
+      [id, newValue, adminId, ALLOWED]
+    );
+    if (upd.rowCount === 0) { await client.query("ROLLBACK"); res.status(409).json({ error: "Slot count changed concurrently; reload and try again" }); return; }
+    await client.query("COMMIT");
+    res.json({ ok: true, ...upd.rows[0] });
+  } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
+  finally { client.release(); }
+});
+
 /* ── Admin: view a campaign's applicants (read-only) ───────────────────────
    Reuses buildCreatorFilters + readPaging/pagedApplicants so filters and paging
    match the brand surfaces exactly. Selects only the fields ApplicantCard needs
@@ -1785,8 +1834,11 @@ router.post("/admin/campaigns/:id/approve", async (req: Request, res: Response):
   const camp = await pool.query(`SELECT * FROM "Campaign" WHERE id=$1 AND status='PENDING_APPROVAL'`, [id]);
   if (!camp.rows[0]) { res.status(404).json({ error: "Campaign not found or not pending approval" }); return; }
   const c = camp.rows[0];
-  // Credits scale with slots: perSlot × slotCount.
-  const creditsCost = parseInt(await getCfg("campaign_credits_cost", "1")) * (parseInt(String(c.slotCount)) || 1);
+  // Credits scale with slots: perSlot × committed slots. creditSlotBasis freezes
+  // the slot count the brand committed to at creation, so admin-added slots (via
+  // increase-slots) are free — charge the original basis, not the live slotCount.
+  const chargeableSlots = parseInt(String(c.creditSlotBasis ?? c.slotCount)) || 1;
+  const creditsCost = parseInt(await getCfg("campaign_credits_cost", "1")) * chargeableSlots;
   // Use the brand-supplied campaign expiry (stored in deliveryWindowDays); fall back to platform default
   const durationDays = parseInt(c.deliveryWindowDays ?? await getCfg("max_campaign_days", "30"));
   const brandBalance = await pool.query(`SELECT "creditBalance" FROM "Brand" WHERE id=$1`, [c.brandId]);
@@ -1930,13 +1982,59 @@ router.post("/admin/barter/:id/reference-video", async (req: Request, res: Respo
   res.json({ ok: true, referenceVideoUrl: url || null });
 });
 
+// Admin: INCREASE a barter campaign's slot count (campaign-management section).
+// Mirrors the paid endpoint: increase-only, credit-neutral via creditSlotBasis,
+// no charge/refund here, re-opens a capacity-full HIDDEN campaign to LIVE, and
+// PENDING/CREDIT_HOLD/PAUSED keep their status. No totalEscrow on barter.
+router.post("/admin/barter/:id/increase-slots", async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as any).adminId as string;
+  const { id } = req.params as Record<string, string>;
+  const raw = (req.body ?? {}).slotCount;
+  const newValue = typeof raw === "number" ? raw : parseInt(String(raw ?? ""), 10);
+  if (!Number.isInteger(newValue) || newValue < 1) { res.status(400).json({ error: "A whole-number slot count is required" }); return; }
+
+  const ALLOWED = ["PENDING_APPROVAL", "CREDIT_HOLD", "LIVE", "HIDDEN", "PAUSED"];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query(
+      `SELECT id, status, "slotCount", "slotsFilled", "expiresAt" FROM "BarterCampaign" WHERE id=$1 FOR UPDATE`,
+      [id]
+    );
+    if (!cur.rows[0]) { await client.query("ROLLBACK"); res.status(404).json({ error: "Campaign not found" }); return; }
+    const b = cur.rows[0];
+    if (!ALLOWED.includes(b.status)) { await client.query("ROLLBACK"); res.status(409).json({ error: `Cannot increase slots on a ${String(b.status).toLowerCase().replace(/_/g, " ")} campaign` }); return; }
+    if (b.expiresAt && new Date(b.expiresAt) <= new Date()) { await client.query("ROLLBACK"); res.status(409).json({ error: "Campaign has expired" }); return; }
+    const current = parseInt(String(b.slotCount)) || 0;
+    if (newValue <= current) { await client.query("ROLLBACK"); res.status(400).json({ error: `New slot count must be greater than the current ${current}` }); return; }
+
+    const upd = await client.query(
+      `UPDATE "BarterCampaign"
+         SET "creditSlotBasis" = COALESCE("creditSlotBasis", "slotCount"),
+             "slotCount" = $2,
+             "slotIncreasedBy" = $3,
+             "slotIncreasedAt" = NOW(),
+             status = CASE WHEN status='HIDDEN' AND "slotsFilled" < $2 THEN 'LIVE' ELSE status END
+       WHERE id=$1 AND status = ANY($4::text[]) AND "slotCount" < $2
+       RETURNING "slotCount", "slotsFilled", status, "creditSlotBasis"`,
+      [id, newValue, adminId, ALLOWED]
+    );
+    if (upd.rowCount === 0) { await client.query("ROLLBACK"); res.status(409).json({ error: "Slot count changed concurrently; reload and try again" }); return; }
+    await client.query("COMMIT");
+    res.json({ ok: true, ...upd.rows[0] });
+  } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
+  finally { client.release(); }
+});
+
 router.post("/admin/barter/:id/approve", async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as any).adminId as string;
   const barter = await pool.query(`SELECT * FROM "BarterCampaign" WHERE id=$1 AND status='PENDING_APPROVAL'`, [req.params["id"]]);
   if (!barter.rows[0]) { res.status(404).json({ error: "Not found or not pending approval" }); return; }
   const b = barter.rows[0];
-  // Credits scale with slots: perSlot × slotCount.
-  const creditsCost = parseInt(await getCfg("barter_credits_cost", "5")) * (parseInt(String(b.slotCount)) || 1);
+  // Credits scale with slots: perSlot × committed slots. creditSlotBasis freezes
+  // the committed slot count so admin-added slots are free (see paid approve).
+  const chargeableSlots = parseInt(String(b.creditSlotBasis ?? b.slotCount)) || 1;
+  const creditsCost = parseInt(await getCfg("barter_credits_cost", "5")) * chargeableSlots;
   const durationDays = b.durationDays ?? parseInt(await getCfg("max_barter_days", "30"));
   const brandBalance = await pool.query(`SELECT "creditBalance" FROM "Brand" WHERE id=$1`, [b.brandId]);
   const balance = brandBalance.rows[0]?.creditBalance ?? 0;

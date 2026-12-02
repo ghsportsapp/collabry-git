@@ -41,8 +41,17 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
   const [showHoldForm, setShowHoldForm] = useState(false);
   const [showApplicants, setShowApplicants] = useState(false);
   const [refVideoInput, setRefVideoInput] = useState("");
+  const [slotInput, setSlotInput] = useState("");
+  const [maxSlots, setMaxSlots] = useState<number | null>(null);
 
   useEffect(() => { if (!adminId) navigate("/admin-collabryangad/login"); }, [adminId]);
+
+  // Max-slots cap (hint only — admins may exceed it).
+  useEffect(() => {
+    if (!adminId) return;
+    adminFetch(`/api/admin/campaign-settings`).then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.max_campaign_slots) setMaxSlots(parseInt(d.max_campaign_slots)); }).catch(() => {});
+  }, [adminId, adminFetch]);
 
   const load = useCallback(async () => {
     setCampaigns(null);
@@ -59,7 +68,7 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
 
   const loadDetail = async (id: string) => {
     const r = await adminFetch(`/api/admin/campaigns/${id}`);
-    if (r.ok) { const d = await r.json(); setSelectedCamp(d); setRefVideoInput(d.referenceVideoUrl ?? ""); setShowRejectForm(false); setShowHoldForm(false); }
+    if (r.ok) { const d = await r.json(); setSelectedCamp(d); setRefVideoInput(d.referenceVideoUrl ?? ""); setSlotInput(String((d.slotCount ?? 0) + 1)); setShowRejectForm(false); setShowHoldForm(false); }
   };
 
   const doAction = async (action: string, payload?: any) => {
@@ -72,7 +81,7 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
       });
       const d = await r.json();
       if (r.ok) {
-        setMsg({ text: action === "approve" ? "Campaign approved and is now Live!" : action === "reject" ? "Campaign rejected." : action === "hold" ? "Campaign put on hold." : `Action "${action}" done.`, ok: true });
+        setMsg({ text: action === "approve" ? "Campaign approved and is now Live!" : action === "reject" ? "Campaign rejected." : action === "hold" ? "Campaign put on hold." : action === "increase-slots" ? `Slots increased to ${d.slotCount}. No credits charged.` : `Action "${action}" done.`, ok: true });
         setShowRejectForm(false); setShowHoldForm(false); setRejectReason(""); setHoldMsg("");
         await loadDetail(selectedCamp.id);
         load();
@@ -170,6 +179,37 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
                     <p className="text-xs" style={{ color: msg.ok ? "#34d399" : "#f87171", fontFamily: POPPINS }}>{msg.text}</p>
                   </div>
                 )}
+
+                {/* Increase slots — admin-only; increase-only, credit-neutral */}
+                {["PENDING_APPROVAL","CREDIT_HOLD","LIVE","HIDDEN","PAUSED"].includes(selectedCamp.status) && (() => {
+                  const cur = parseInt(String(selectedCamp.slotCount ?? 0)) || 0;
+                  const next = parseInt(slotInput);
+                  const valid = Number.isInteger(next) && next > cur;
+                  return (
+                    <div className="rounded-xl p-3" style={{ background: "rgba(59,130,246,0.06)", border: "1px solid rgba(59,130,246,0.18)" }}>
+                      <p className="text-[10px] mb-1 font-semibold uppercase tracking-wide" style={{ color: "rgba(147,197,253,0.9)", fontFamily: POPPINS }}>Increase Slots</p>
+                      <p className="text-white/55 text-[10px] mb-2" style={{ fontFamily: POPPINS }}>
+                        Current: {selectedCamp.slotsFilled ?? 0} filled / {cur} total. Increase-only — no credits charged for the added slots.
+                      </p>
+                      <div className="flex gap-2">
+                        <input type="number" value={slotInput} min={cur + 1} onChange={e => setSlotInput(e.target.value)}
+                          className="w-20 px-2 py-1.5 rounded-lg text-white text-xs outline-none text-center"
+                          style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.12)", fontFamily: POPPINS }} />
+                        <button onClick={() => { if (valid) doAction("increase-slots", { slotCount: next }); }}
+                          disabled={actionLoading || !valid}
+                          className="flex-1 py-1.5 rounded-lg text-white text-xs font-semibold disabled:opacity-40"
+                          style={{ background: "rgba(59,130,246,0.25)", border: "1px solid rgba(59,130,246,0.4)", fontFamily: POPPINS }}>
+                          Increase to {Number.isInteger(next) ? next : "—"}
+                        </button>
+                      </div>
+                      {maxSlots !== null && (
+                        <p className="text-white/45 text-[10px] mt-1.5" style={{ fontFamily: POPPINS }}>
+                          Creation cap is {maxSlots} slots{next > maxSlots ? " — you're exceeding it (admin override)." : "."}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Key metrics grid */}
                 <div className="grid grid-cols-2 gap-x-5 gap-y-3">
