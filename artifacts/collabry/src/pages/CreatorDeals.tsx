@@ -196,6 +196,7 @@ export default function CreatorDeals() {
   const [deals, setDeals] = useState<DealRow[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [pendingPaymentDeals, setPendingPaymentDeals] = useState<DealRow[]>([]);
+  const [pendingCampaignSelections, setPendingCampaignSelections] = useState<any[]>([]);
   const [cancelledRequests, setCancelledRequests] = useState<any[]>([]);
 
   useEffect(() => { if (!authLoading && !creatorId) navigate("/login-creator"); }, [creatorId, authLoading, navigate]);
@@ -215,12 +216,14 @@ export default function CreatorDeals() {
         if (tab === "pending") {
           setRequests(d.requests ?? []);
           setPendingPaymentDeals(d.pendingPaymentDeals ?? []);
+          setPendingCampaignSelections(d.pendingCampaignSelections ?? []);
           setDeals([]);
           setCancelledRequests([]);
         } else {
           setDeals(d.deals ?? []);
           setRequests([]);
           setPendingPaymentDeals([]);
+          setPendingCampaignSelections([]);
           setCancelledRequests(d.cancelledRequests ?? []);
         }
       }
@@ -309,7 +312,7 @@ export default function CreatorDeals() {
               ))}
             </div>
           ) : tab === "pending" ? (
-            <PendingTab requests={requests} pendingPaymentDeals={pendingPaymentDeals} />
+            <PendingTab requests={requests} pendingPaymentDeals={pendingPaymentDeals} selections={pendingCampaignSelections} apiFetch={apiFetch} onRefresh={load} />
           ) : tab === "live" ? (
             <LiveTab deals={deals} apiFetch={apiFetch} onRefresh={load} chatDealId={chatDealId} />
           ) : (
@@ -1435,15 +1438,79 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
 }
 
 // ─── Pending Tab ─────────────────────────────────────────────────────────────
-function PendingTab({ requests, pendingPaymentDeals }: { requests: RequestRow[]; pendingPaymentDeals: DealRow[] }) {
+function PendingTab({ requests, pendingPaymentDeals, selections = [], apiFetch, onRefresh }: { requests: RequestRow[]; pendingPaymentDeals: DealRow[]; selections?: any[]; apiFetch?: (url: string, opts?: any) => Promise<Response>; onRefresh?: (opts?: { silent?: boolean }) => void }) {
   const [, navigate] = useLocation();
   const { serverNow } = useServerTime();
+  const [busy, setBusy] = useState("");
 
-  const isEmpty = requests.length === 0 && pendingPaymentDeals.length === 0;
+  const act = async (s: any, kind: "confirm" | "decline") => {
+    if (!apiFetch || busy) return;
+    if (kind === "decline" && !window.confirm(`Decline this ${s.source === "BARTER" ? "barter" : "campaign"} deal? The slot re-opens for other creators.`)) return;
+    setBusy(s.appId + kind);
+    try {
+      const path = kind === "confirm" ? s.confirmPath : s.declinePath;
+      const r = await apiFetch(`/api${path}`, { method: "POST" });
+      if (r.ok) { onRefresh?.(); }
+      else { const d = await r.json().catch(() => ({})); window.alert(d.error ?? "Action failed"); }
+    } catch { window.alert("Something went wrong. Please try again."); }
+    finally { setBusy(""); }
+  };
+
+  const isEmpty = requests.length === 0 && pendingPaymentDeals.length === 0 && selections.length === 0;
   if (isEmpty) return <Empty icon={<Clock size={36} />} message="No pending negotiations" sub="When brands send you requests, they will appear here." />;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+
+      {/* Campaign/barter deals sent to you — confirm within the window to lock the slot */}
+      {selections.map((s: any) => (
+        <div key={s.appId} style={{ background: CARD_BG, borderRadius: 20, border: "1px solid rgba(240,24,122,0.30)", overflow: "hidden" }}>
+          <div style={{ padding: "20px 24px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 16, minWidth: 0 }}>
+              <BrandAvatar brand={s.brand} size={52} />
+              <div style={{ minWidth: 0 }}>
+                <p style={{ color: "#fff", fontSize: "clamp(15px, 1.5vw, 19px)", fontWeight: 700, margin: 0, fontFamily: POPPINS }}>{s.brand?.companyName ?? "Brand"}</p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                  <span style={{ background: "rgba(240,24,122,0.12)", borderRadius: 8, padding: "3px 10px", border: "1px solid rgba(240,24,122,0.25)" }}>
+                    <span style={{ color: PINK, fontSize: "clamp(10px, 1vw, 12px)", fontWeight: 700, fontFamily: POPPINS }}>{s.source === "BARTER" ? "🎁 Barter" : "📢 Campaign"} · Selected</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div style={{ textAlign: "right", flexShrink: 0 }}>
+              <p style={{ color: "rgba(255,255,255,0.70)", fontSize: "clamp(10px, 0.9vw, 11px)", margin: "0 0 4px", fontFamily: POPPINS, textTransform: "uppercase", letterSpacing: "0.06em" }}>Confirm within</p>
+              <p style={{ color: "#f59e0b", fontSize: "clamp(14px, 1.4vw, 18px)", fontWeight: 700, margin: 0, fontFamily: POPPINS }}>{fmtCountdown(s.confirmationDeadline, serverNow)}</p>
+            </div>
+          </div>
+
+          {s.campaignName && (
+            <p style={{ color: "rgba(255,255,255,0.70)", fontSize: "clamp(11px, 1vw, 13px)", margin: "0 24px 12px", fontFamily: POPPINS }}>
+              From: <span style={{ color: "rgba(255,255,255,0.90)" }}>{s.campaignName}</span>
+            </p>
+          )}
+
+          <div style={{ height: 1, background: "rgba(255,255,255,0.06)" }} />
+
+          <div style={{ padding: "20px 24px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "16px 28px" }}>
+              {s.source === "BARTER"
+                ? <InfoLine label="You receive" value={`${s.barterProductName ?? "Product"}${s.barterProductValue ? ` (${fmt(s.barterProductValue)})` : ""}`} highlight />
+                : <InfoLine label="Your payout" value={fmt(s.payout ?? s.price)} highlight />}
+            </div>
+          </div>
+
+          <div style={{ padding: "0 24px 22px", display: "flex", gap: 12 }}>
+            <button onClick={() => act(s, "decline")} disabled={!!busy}
+              style={{ flex: 1, padding: "clamp(13px, 1.4vw, 17px) 0", borderRadius: 14, border: "1px solid rgba(239,68,68,0.35)", background: "rgba(239,68,68,0.10)", color: "#f87171", fontSize: "clamp(13px, 1.3vw, 16px)", fontWeight: 700, cursor: busy ? "default" : "pointer", fontFamily: POPPINS, opacity: busy ? 0.5 : 1 }}>
+              Decline
+            </button>
+            <button onClick={() => act(s, "confirm")} disabled={!!busy}
+              style={{ flex: 2, padding: "clamp(13px, 1.4vw, 17px) 0", borderRadius: 14, border: "none", background: PINK, color: "#fff", fontSize: "clamp(13px, 1.3vw, 16px)", fontWeight: 700, cursor: busy ? "default" : "pointer", fontFamily: POPPINS, opacity: busy ? 0.6 : 1 }}>
+              {busy === s.appId + "confirm" ? "Confirming…" : "Accept & Confirm"}
+            </button>
+          </div>
+        </div>
+      ))}
 
       {/* Active negotiation requests */}
       {requests.map(r => (

@@ -105,6 +105,7 @@ export default function BrandDeals() {
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [pendingPaymentDeals, setPendingPaymentDeals] = useState<DealRow[]>([]);
+  const [pendingCampaignOffers, setPendingCampaignOffers] = useState<any[]>([]);
   const [deals, setDeals] = useState<DealRow[]>([]);
   const [cancelledRequests, setCancelledRequests] = useState<any[]>([]);
   const [paying, setPaying] = useState<string | null>(null);
@@ -138,6 +139,7 @@ export default function BrandDeals() {
         const d = await r.json();
         setRequests(d.requests ?? []);
         setPendingPaymentDeals(d.pendingPaymentDeals ?? []);
+        setPendingCampaignOffers(d.pendingCampaignOffers ?? []);
         setDeals(d.deals ?? []);
         setCancelledRequests(d.cancelledRequests ?? []);
       }
@@ -284,6 +286,7 @@ export default function BrandDeals() {
           <PendingTab
             requests={requests}
             pendingPaymentDeals={pendingPaymentDeals}
+            offers={pendingCampaignOffers}
             paying={paying}
             onSimulatePayment={handleSimulatePayment}
             onReviewRequest={openReview}
@@ -565,18 +568,45 @@ function ViewOrderModal({ deal, onClose }: { deal: DealRow; onClose: () => void 
 }
 
 // ── PendingTab ──
-function PendingTab({ requests, pendingPaymentDeals, paying, onSimulatePayment, onReviewRequest }: {
+function PendingTab({ requests, pendingPaymentDeals, offers = [], paying, onSimulatePayment, onReviewRequest }: {
   requests: RequestRow[];
   pendingPaymentDeals: DealRow[];
+  offers?: any[];
   paying: string | null;
   onSimulatePayment: (id: string, amount: number) => void;
   onReviewRequest: (req: RequestRow) => void;
 }) {
-  if (requests.length === 0 && pendingPaymentDeals.length === 0) {
+  const { serverNow } = useServerTime();
+  if (requests.length === 0 && pendingPaymentDeals.length === 0 && offers.length === 0) {
     return <Empty message="No pending requests or unpaid deals." />;
   }
   return (
     <div className="space-y-5">
+      {/* Campaign/barter deals sent, awaiting the creator's confirmation (read-only) */}
+      {offers.map((o: any) => (
+        <div key={o.appId} className="rounded-2xl p-4" style={{ background: "rgba(245,158,11,0.06)", border: "1px solid rgba(245,158,11,0.28)" }}>
+          <div className="flex items-center gap-3 mb-2">
+            <Avatar url={o.creator?.profilePhotoUrl} name={o.creator?.fullName ?? "Creator"} />
+            <div className="flex-1 min-w-0">
+              <p className="text-white font-semibold text-sm truncate" style={{ fontFamily: POPPINS }}>{o.creator?.fullName ?? "Creator"}</p>
+              <p className="text-white/75 text-[11px] truncate" style={{ fontFamily: POPPINS }}>@{o.creator?.instagramHandle ?? "—"}</p>
+            </div>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold" style={{ background: "rgba(245,158,11,0.18)", color: "#fbbf24", fontFamily: POPPINS }}>
+              {o.source === "BARTER" ? "BARTER" : "CAMPAIGN"}
+            </span>
+          </div>
+          {o.campaignName && (
+            <p className="text-white/70 text-[11px] mb-2" style={{ fontFamily: POPPINS }}>From: <span className="text-white/90">{o.campaignName}</span></p>
+          )}
+          <div className="rounded-lg p-3 flex items-center gap-2" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.18)" }}>
+            <Clock size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
+            <span className="text-[12px] text-white/80" style={{ fontFamily: POPPINS }}>
+              Awaiting creator confirmation — expires in {fmtCountdown(o.confirmationDeadline, serverNow)}. The slot re-opens automatically if they don't respond.
+            </span>
+          </div>
+        </div>
+      ))}
+
       {pendingPaymentDeals.map(d => (
         <div key={d.id} id={`deal-card-${d.id}`} className="rounded-2xl p-4" style={{ background: "rgba(240,24,122,0.08)", border: "1px solid rgba(240,24,122,0.30)" }}>
           <div className="flex items-center gap-3 mb-3">

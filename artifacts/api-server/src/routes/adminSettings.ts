@@ -119,7 +119,7 @@ router.get("/admin/deal-settings", async (_req: Request, res: Response): Promise
   for (const row of r.rows) settings[row.key] = row.value;
   settings.min_timeline_days = settings.min_timeline_days ?? "14";
   settings.timeline_description_text = settings.timeline_description_text ?? "Allow enough time for the creator to plan, film, and deliver quality content.";
-  settings.max_deal_finalize_days = settings.max_deal_finalize_days ?? "2";
+  settings.max_deal_finalize_days = settings.max_deal_finalize_days ?? "3";
   settings.require_courier_awb = settings.require_courier_awb ?? "false";
   settings.max_script_brief_chars = settings.max_script_brief_chars ?? "2000";
   settings.max_revision_brief_chars = settings.max_revision_brief_chars ?? "2000";
@@ -267,7 +267,7 @@ router.get("/platform-config/deal", async (_req: Request, res: Response): Promis
   for (const row of r.rows) settings[row.key] = row.value;
   settings.min_timeline_days = settings.min_timeline_days ?? "14";
   settings.timeline_description_text = settings.timeline_description_text ?? "Allow enough time for the creator to plan, film, and deliver quality content.";
-  settings.max_deal_finalize_days = settings.max_deal_finalize_days ?? "2";
+  settings.max_deal_finalize_days = settings.max_deal_finalize_days ?? "3";
   settings.require_courier_awb = settings.require_courier_awb ?? "false";
   settings.max_script_brief_chars = settings.max_script_brief_chars ?? "2000";
   settings.max_revision_brief_chars = settings.max_revision_brief_chars ?? "2000";

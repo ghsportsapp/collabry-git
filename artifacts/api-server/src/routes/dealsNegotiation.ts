@@ -815,6 +815,33 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
        ORDER BY d."createdAt" DESC`,
       [creatorId]
     );
+    // Campaign/barter deals sent to this creator (SELECTED) — no Deal row exists yet
+    // (reserve-on-select; Deal is created on confirm), so surface the selection here
+    // with Accept/Decline wired to the confirm/decline endpoints.
+    const selections = await pool.query(
+      `SELECT 'CAMPAIGN' AS source, ca.id AS "appId", ca."campaignId" AS "campaignId",
+              ca."confirmationDeadline" AS "confirmationDeadline", ca."selectedAt" AS "selectedAt",
+              c.name AS "campaignName", c."pricePerCreator"::text AS "price",
+              c."commissionRateAtCreation"::text AS "commissionRate",
+              NULL::text AS "barterProductName", NULL::text AS "barterProductValue",
+              b.id AS "brandId", b."brandName" AS "brandName", b."logoUrl" AS "brandLogo"
+       FROM "CampaignApplication" ca
+       JOIN "Campaign" c ON c.id=ca."campaignId"
+       JOIN "Brand" b ON b.id=c."brandId"
+       WHERE ca."creatorId"=$1 AND ca.status='SELECTED'
+       UNION ALL
+       SELECT 'BARTER' AS source, ba.id, ba."barterId",
+              ba."confirmationDeadline", ba."selectedAt",
+              bc.name, NULL::text, NULL::text,
+              bc."productName", bc."productValueInr"::text,
+              b.id, b."brandName", b."logoUrl"
+       FROM "BarterApplication" ba
+       JOIN "BarterCampaign" bc ON bc.id=ba."barterId"
+       JOIN "Brand" b ON b.id=bc."brandId"
+       WHERE ba."creatorId"=$1 AND ba.status='SELECTED'
+       ORDER BY "selectedAt" DESC`,
+      [creatorId]
+    );
     res.json({
       requests: reqs.rows.map(r => ({
         ...serializeRequest(r),
@@ -824,6 +851,26 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
         ...serializeDeal(d),
         brand: { id: d.brandId, companyName: d.brandName, logoUrl: d.brandLogo },
       })),
+      pendingCampaignSelections: selections.rows.map(s => {
+        const price = s.price != null ? parseFloat(s.price) : null;
+        const commissionRate = s.commissionRate != null ? parseFloat(s.commissionRate) : null;
+        return {
+          source: s.source,
+          appId: s.appId,
+          campaignId: s.campaignId,
+          campaignName: s.campaignName,
+          confirmationDeadline: s.confirmationDeadline,
+          selectedAt: s.selectedAt,
+          price,
+          payout: price != null && commissionRate != null ? Math.round(price * (1 - commissionRate / 100)) : price,
+          barterProductName: s.barterProductName,
+          barterProductValue: s.barterProductValue != null ? parseFloat(s.barterProductValue) : null,
+          // Accept → POST .../confirm, Decline → POST .../decline
+          confirmPath: s.source === "BARTER" ? `/creator/barter/${s.campaignId}/applications/${s.appId}/confirm` : `/creator/campaigns/${s.campaignId}/applications/${s.appId}/confirm`,
+          declinePath: s.source === "BARTER" ? `/creator/barter/${s.campaignId}/applications/${s.appId}/decline` : `/creator/campaigns/${s.campaignId}/applications/${s.appId}/decline`,
+          brand: { id: s.brandId, companyName: s.brandName, logoUrl: s.brandLogo },
+        };
+      }),
     });
     return;
   }
@@ -920,12 +967,47 @@ router.get("/brand/deals", requireBrand, async (req: Request, res: Response): Pr
        ORDER BY d."createdAt" DESC`,
       [brandId]
     );
+    // Campaign/barter deals this brand sent that are awaiting the creator's confirmation
+    // (SELECTED, no Deal row yet). Read-only here — the brand can't act until the
+    // creator accepts/declines or the window expires.
+    const offers = await pool.query(
+      `SELECT 'CAMPAIGN' AS source, ca.id AS "appId", ca."campaignId" AS "campaignId",
+              ca."confirmationDeadline" AS "confirmationDeadline", ca."selectedAt" AS "selectedAt",
+              c.name AS "campaignName",
+              cr.id AS "creatorId", cr."fullName" AS "creatorName", cr."instagramHandle" AS "instagramHandle",
+              cr."profilePhotoUrl" AS "profilePhotoUrl", cr."followerCount" AS "followerCount"
+       FROM "CampaignApplication" ca
+       JOIN "Campaign" c ON c.id=ca."campaignId"
+       JOIN "Creator" cr ON cr.id=ca."creatorId"
+       WHERE c."brandId"=$1 AND ca.status='SELECTED'
+       UNION ALL
+       SELECT 'BARTER' AS source, ba.id, ba."barterId",
+              ba."confirmationDeadline", ba."selectedAt",
+              bc.name,
+              cr.id, cr."fullName", cr."instagramHandle", cr."profilePhotoUrl", cr."followerCount"
+       FROM "BarterApplication" ba
+       JOIN "BarterCampaign" bc ON bc.id=ba."barterId"
+       JOIN "Creator" cr ON cr.id=ba."creatorId"
+       WHERE bc."brandId"=$1 AND ba.status='SELECTED'
+       ORDER BY "selectedAt" DESC`,
+      [brandId]
+    );
     res.json({
       requests: reqs.rows.map(r => ({
         ...serializeRequest(r),
         creator: { id: r.creatorIdJoined, fullName: r.creatorName, instagramHandle: r.instagramHandle, profilePhotoUrl: r.profilePhotoUrl, followerCount: r.followerCount },
       })),
       pendingPaymentDeals: deals.rows.map(serializeDeal),
+      pendingCampaignOffers: offers.rows.map(o => ({
+        source: o.source,
+        appId: o.appId,
+        campaignId: o.campaignId,
+        campaignName: o.campaignName,
+        confirmationDeadline: o.confirmationDeadline,
+        selectedAt: o.selectedAt,
+        awaitingCreatorConfirmation: true,
+        creator: { id: o.creatorId, fullName: o.creatorName, instagramHandle: o.instagramHandle, profilePhotoUrl: o.profilePhotoUrl, followerCount: o.followerCount },
+      })),
     });
     return;
   }

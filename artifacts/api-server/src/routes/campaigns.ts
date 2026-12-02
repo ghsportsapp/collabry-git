@@ -825,7 +825,8 @@ router.post("/brand/campaigns/:id/applications/:appId/select", requireBrand, asy
     if (!app.rows[0]) { await client.query("ROLLBACK"); res.status(404).json({ error: "Application not found or not selectable" }); return; }
     const creatorId = app.rows[0].creatorId as string;
     const handle = app.rows[0].instagramHandle ?? app.rows[0].fullName ?? "Creator";
-    const deadline = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const confirmHours = parseInt(await getCfg("campaign_confirmation_hours", "72")) || 72;
+    const deadline = new Date(Date.now() + confirmHours * 60 * 60 * 1000);
     await client.query(
       `UPDATE "CampaignApplication" SET status='SELECTED',"selectedAt"=NOW(),"confirmationDeadline"=$1 WHERE id=$2`,
       [deadline.toISOString(), appId]
@@ -838,9 +839,9 @@ router.post("/brand/campaigns/:id/applications/:appId/select", requireBrand, asy
     // The WhatsApp template names the brand; the Campaign row doesn't carry it.
     const selectBrandName = ((await pool.query(`SELECT "brandName" FROM "Brand" WHERE id=$1`, [brandId]).catch(() => ({ rows: [] as any[] }))).rows[0]?.brandName as string | undefined) ?? "A brand";
     await notify(creatorId, "CREATOR", `You've been selected for "${c.name}"!`,
-      `${c.brandName ?? "A brand"} has selected you for "${c.name}". Please confirm your participation within 48 hours.`);
+      `${c.brandName ?? "A brand"} has selected you for "${c.name}". Please confirm your participation within ${confirmHours} hours.`);
     await notify(brandId, "BRAND", "Selection Sent",
-      `Your selection of @${handle} for "${c.name}" has been sent. Waiting for their confirmation (48-hour window).`);
+      `Your selection of @${handle} for "${c.name}" has been sent. Waiting for their confirmation (${confirmHours}-hour window).`);
     if (newStatus === "HIDDEN") await notify(brandId, "BRAND", "Campaign Full — All Slots Reserved",
       `All slots for "${c.name}" are now reserved. The campaign is now hidden from new creators.`);
     // The popup only shows in-app. The notification is what reaches the other
@@ -1189,28 +1190,39 @@ router.post("/brand/barter/:id/applications/:appId/shortlist", requireBrand, asy
 
 router.post("/brand/barter/:id/applications/:appId/select", requireBrand, async (req: Request, res: Response): Promise<void> => {
   const brandId = (req as any).brandId as string;
-  const barter = await pool.query(`SELECT * FROM "BarterCampaign" WHERE id=$1 AND "brandId"=$2`, [req.params["id"], brandId]);
-  if (!barter.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
-  const b = barter.rows[0];
-  if (b.slotsFilled >= b.slotCount) { res.status(409).json({ error: "All slots are now filled" }); return; }
-  const app = await pool.query(
-    `SELECT ba.*,cr.id as "creatorId",cr."fullName" FROM "BarterApplication" ba JOIN "Creator" cr ON cr.id=ba."creatorId" WHERE ba.id=$1 AND ba."barterId"=$2 AND ba.status IN ('PENDING','SHORTLISTED')`,
-    [req.params["appId"], req.params["id"]]
-  );
-  if (!app.rows[0]) { res.status(404).json({ error: "Application not found" }); return; }
-  const creatorId = app.rows[0].creatorId as string;
-  const deadline = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
-  await pool.query(
-    `UPDATE "BarterApplication" SET status='SELECTED',"selectedAt"=NOW(),"confirmationDeadline"=$1 WHERE id=$2`,
-    [deadline, req.params["appId"]]
-  );
-  // Reserve slot immediately on selection
-  const newFilled = (b.slotsFilled as number) + 1;
-  const newStatus = newFilled >= (b.slotCount as number) ? "HIDDEN" : "LIVE";
-  await pool.query(`UPDATE "BarterCampaign" SET "slotsFilled"=$1,status=$2 WHERE id=$3`, [newFilled, newStatus, req.params["id"]]);
+  const confirmHours = parseInt(await getCfg("campaign_confirmation_hours", "72")) || 72;
+  const client = await pool.connect();
+  let creatorId = "";
+  let b: any = null;
+  let newStatus = "LIVE";
+  try {
+    await client.query("BEGIN");
+    // Lock the campaign row so concurrent selects can't over-reserve past slotCount.
+    const barter = await client.query(`SELECT * FROM "BarterCampaign" WHERE id=$1 AND "brandId"=$2 FOR UPDATE`, [req.params["id"], brandId]);
+    if (!barter.rows[0]) { await client.query("ROLLBACK"); res.status(404).json({ error: "Not found" }); return; }
+    b = barter.rows[0];
+    if ((b.slotsFilled as number) >= (b.slotCount as number)) { await client.query("ROLLBACK"); res.status(409).json({ error: "All slots are now filled" }); return; }
+    const app = await client.query(
+      `SELECT ba.*,cr.id as "creatorId",cr."fullName" FROM "BarterApplication" ba JOIN "Creator" cr ON cr.id=ba."creatorId" WHERE ba.id=$1 AND ba."barterId"=$2 AND ba.status IN ('PENDING','SHORTLISTED')`,
+      [req.params["appId"], req.params["id"]]
+    );
+    if (!app.rows[0]) { await client.query("ROLLBACK"); res.status(404).json({ error: "Application not found" }); return; }
+    creatorId = app.rows[0].creatorId as string;
+    const deadline = new Date(Date.now() + confirmHours * 60 * 60 * 1000).toISOString();
+    await client.query(
+      `UPDATE "BarterApplication" SET status='SELECTED',"selectedAt"=NOW(),"confirmationDeadline"=$1 WHERE id=$2`,
+      [deadline, req.params["appId"]]
+    );
+    // Reserve slot immediately on selection
+    const newFilled = (b.slotsFilled as number) + 1;
+    newStatus = newFilled >= (b.slotCount as number) ? "HIDDEN" : "LIVE";
+    await client.query(`UPDATE "BarterCampaign" SET "slotsFilled"=$1,status=$2 WHERE id=$3`, [newFilled, newStatus, req.params["id"]]);
+    await client.query("COMMIT");
+  } catch { await client.query("ROLLBACK"); res.status(500).json({ error: "Internal error" }); return; }
+  finally { client.release(); }
   const barterBrandName = ((await pool.query(`SELECT "brandName" FROM "Brand" WHERE id=$1`, [brandId]).catch(() => ({ rows: [] as any[] }))).rows[0]?.brandName as string | undefined) ?? "A brand";
-  await notify(creatorId, "CREATOR", "You've Been Selected — Confirm Within 48 Hours",
-    `${b.brandName ?? "A brand"} selected you for barter campaign "${b.name}". You will receive ${b.productName} (₹${b.productValueInr}) for creating ${b.contentType} content. Please confirm within 48 hours.`);
+  await notify(creatorId, "CREATOR", `You've Been Selected — Confirm Within ${confirmHours} Hours`,
+    `${b.brandName ?? "A brand"} selected you for barter campaign "${b.name}". You will receive ${b.productName} (₹${b.productValueInr}) for creating ${b.contentType} content. Please confirm within ${confirmHours} hours.`);
   if (newStatus === "HIDDEN") await notify(brandId, "BRAND", "Campaign Full — All Slots Reserved",
     `All slots for "${b.name}" are now reserved. The campaign is now hidden from new creators.`);
   // As above — the popup is in-app only; this drives email and WhatsApp.
@@ -1246,6 +1258,11 @@ router.post("/creator/barter/:id/applications/:appId/confirm", requireCreator, a
     const a = app.rows[0];
     if (a.confirmationDeadline && new Date(a.confirmationDeadline) < new Date()) {
       await client.query(`UPDATE "BarterApplication" SET status='EXPIRED',"expiredAt"=NOW() WHERE id=$1`, [req.params["appId"]]);
+      // Free the reserved slot and re-open if the campaign is still active (mirror decline).
+      const newFilled = Math.max(0, (a.slotsFilled as number) - 1);
+      const stillActive = a.expiresAt && new Date(a.expiresAt) > new Date();
+      const newCampStatus = (a.status === "HIDDEN" && stillActive) ? "LIVE" : a.status;
+      await client.query(`UPDATE "BarterCampaign" SET "slotsFilled"=$1,status=$2 WHERE id=$3`, [newFilled, newCampStatus, a.barterId]);
       await client.query("COMMIT");
       res.status(400).json({ error: "Confirmation deadline has passed" }); return;
     }
