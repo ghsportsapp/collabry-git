@@ -679,6 +679,8 @@ router.get("/admin/deals", async (req: Request, res: Response): Promise<void> =>
             ) AS "creatorPayout",
             d."payoutStatus", d."paidAmount", d."payoutAdjustmentReason",
             d."refundAmount", d."refundReason",
+            -- Deal Results → WhatsApp (admin-entered, 7-day brand message).
+            d."verifiedViews", d."amountSpent", d."resultSent", d."resultSentAt",
             d."timelineDays", d."reelCount", d."storyCount", d."postCount", d."createdAt",
             -- Lets the admin card separate "brand still owes payment" from
             -- "this deal died unpaid": the expiry sweep never touches

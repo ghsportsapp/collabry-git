@@ -60,6 +60,104 @@ const SOURCE_OPTIONS: { value: string; label: string }[] = [
 const DEALS_PER_PAGE = 25;
 
 const fmtDate = (d: string) => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit" }) : "—";
+
+/* Campaign Results → WhatsApp block on a COMPLETED deal card. Admin enters the
+ * verified views + amount spent; 7 days after completion the backend WhatsApps
+ * the brand. Editable until sent, then locked + read-only with the sent date. */
+function CampaignResultsBlock({ deal, adminFetch, onSaved }: {
+  deal: any;
+  adminFetch: (path: string, options?: RequestInit) => Promise<Response>;
+  onSaved: () => void;
+}) {
+  const sent = !!deal.resultSent;
+  const [views, setViews] = useState<string>(deal.verifiedViews != null ? String(deal.verifiedViews) : "");
+  const [amount, setAmount] = useState<string>(deal.amountSpent != null ? String(deal.amountSpent) : "");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  async function save() {
+    const v = Number(views);
+    const a = Number(amount);
+    if (!Number.isInteger(v) || v < 0 || !Number.isInteger(a) || a < 0) {
+      setMsg({ text: "Enter whole, non-negative numbers for both fields.", ok: false });
+      return;
+    }
+    setSaving(true);
+    setMsg(null);
+    try {
+      const r = await adminFetch(`${BASE_URL}/api/admin/deals/${deal.id}/campaign-results`, {
+        method: "POST",
+        body: JSON.stringify({ verifiedViews: v, amountSpent: a }),
+      });
+      if (r.ok) {
+        const d = await r.json().catch(() => ({}));
+        setMsg({ text: d?.sent ? "Saved — results message sent to the brand." : "Saved.", ok: true });
+        onSaved();
+      } else {
+        const d = await r.json().catch(() => ({}));
+        setMsg({ text: d?.error || "Could not save. Please try again.", ok: false });
+        if (r.status === 409) onSaved(); // already sent — refetch to lock the UI
+      }
+    } catch {
+      setMsg({ text: "Could not save. Please try again.", ok: false });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl px-3 py-2.5 mb-3" style={{ background: "rgba(225,79,105,0.05)", border: "1px solid rgba(225,79,105,0.18)" }}>
+      <p className="text-[11px] uppercase tracking-wider mb-2" style={{ color: PINK, fontFamily: POPPINS }}>Campaign Results</p>
+      {sent ? (
+        <>
+          <div className="flex items-end gap-x-6 gap-y-2 flex-wrap">
+            <div>
+              <p className="text-white/45 text-[10px] uppercase tracking-wider mb-0.5">Verified Views</p>
+              <p className="text-white font-bold text-sm tabular-nums">{Number(deal.verifiedViews).toLocaleString("en-IN")}</p>
+            </div>
+            <div>
+              <p className="text-white/45 text-[10px] uppercase tracking-wider mb-0.5">Amount Spent</p>
+              <p className="text-white font-bold text-sm tabular-nums">{fmtINR(deal.amountSpent)}</p>
+            </div>
+          </div>
+          <p className="text-[11px] mt-2" style={{ color: "#4ade80" }}>
+            ✅ Results message sent to the brand on {fmtDate(deal.resultSentAt)}
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="flex items-end gap-3 flex-wrap">
+            <div>
+              <label className="block text-white/45 text-[10px] uppercase tracking-wider mb-1">Total Verified Views</label>
+              <input type="number" min={0} step={1} inputMode="numeric" value={views}
+                onChange={(e) => setViews(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                className="w-36 px-2.5 py-1.5 rounded-lg text-white text-sm tabular-nums outline-none"
+                style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)" }} />
+            </div>
+            <div>
+              <label className="block text-white/45 text-[10px] uppercase tracking-wider mb-1">Total Amount Spent (₹)</label>
+              <input type="number" min={0} step={1} inputMode="numeric" value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                className="w-36 px-2.5 py-1.5 rounded-lg text-white text-sm tabular-nums outline-none"
+                style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.12)" }} />
+            </div>
+            <button onClick={(e) => { e.stopPropagation(); save(); }} disabled={saving}
+              className="px-4 py-1.5 rounded-full text-xs font-bold text-white disabled:opacity-60"
+              style={{ background: PINK }}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+          <p className="text-white/45 text-[10px] mt-2">Message auto-sends to the brand 7 days after completion.</p>
+          {msg && (
+            <p className="text-[11px] mt-1" style={{ color: msg.ok ? "#4ade80" : "#f87171" }}>{msg.text}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 const fmtINR = (n: any) => `₹${parseFloat(n ?? 0).toLocaleString("en-IN")}`;
 
 /* ── Stage badge ──────────────────────────────────────────────────────────────
@@ -1291,6 +1389,11 @@ function AllDealsList() {
                     </div>
                   )}
                 </div>
+
+                {/* Campaign Results → WhatsApp (completed deals only) */}
+                {d.status === "COMPLETED" && (
+                  <CampaignResultsBlock deal={d} adminFetch={adminFetch} onSaved={() => load(page)} />
+                )}
 
                 {/* Action buttons */}
                 <div className="flex items-center gap-2 flex-wrap">

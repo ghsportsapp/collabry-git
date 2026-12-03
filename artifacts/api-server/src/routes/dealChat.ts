@@ -304,7 +304,9 @@ router.post("/admin/deals/:id/resolve-dispute", async (req: Request, res: Respon
     `UPDATE "DealDispute" SET "adminDecision"=$2, "adminNotes"=$3, "resolvedBy"=$4, "resolvedAt"=NOW() WHERE "dealId"=$1`,
     [id, resolution, notes ?? null, adminId]
   );
-  await pool.query(`UPDATE "Deal" SET status='COMPLETED' WHERE id=$1`, [id]);
+  // Stamp completedAt so this dispute-resolved completion is eligible for the
+  // 7-day Deal Results → WhatsApp send (the other completion paths already do).
+  await pool.query(`UPDATE "Deal" SET status='COMPLETED', "completedAt"=COALESCE("completedAt", NOW()) WHERE id=$1`, [id]);
   await pool.query(
     `INSERT INTO "AdminActionLog" (id,"adminId",action,"entityType","entityId",details,reason,"createdAt")
      VALUES (gen_random_uuid(),$1,'RESOLVE_DISPUTE','Deal',$2,$3,$4,NOW())`,

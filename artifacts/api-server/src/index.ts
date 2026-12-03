@@ -9,6 +9,7 @@ import { startCampaignPaymentTimeoutJob } from "./lib/jobs/campaignPaymentTimeou
 import { startApplicantNotificationJob } from "./lib/jobs/applicantNotification";
 import { startBrandSignupFollowupJob } from "./lib/jobs/brandSignupFollowup";
 import { startDealExpiringSoonJob } from "./lib/jobs/dealExpiringSoon";
+import { startDealResultsSendJob } from "./lib/jobs/dealResultsSend";
 import { initMatchmakingTables } from "./routes/matchmaking";
 import { activateAllCreditHoldCampaigns } from "./lib/creditHoldActivation";
 import { pool } from "@workspace/db";
@@ -38,6 +39,12 @@ async function initDealColumns() {
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "refundReason" TEXT`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "refundedAt" TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "gstRateLocked" DECIMAL(5,2)`);
+  // Deal Results → WhatsApp (migration 017). Admin-entered verified views +
+  // amount spent, and the once-only send marker for the 7-day brand message.
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "verifiedViews" INTEGER`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "amountSpent" INTEGER`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "resultSent" BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "resultSentAt" TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "reelScript" TEXT`);
 }
 
@@ -295,6 +302,7 @@ async function bootstrap() {
     startApplicantNotificationJob();
     startBrandSignupFollowupJob();
     startDealExpiringSoonJob();
+    startDealResultsSendJob();
     activateAllCreditHoldCampaigns().catch(e => { logger.error({ err: e }, "startup credit-hold sweep failed"); });
   });
 }
