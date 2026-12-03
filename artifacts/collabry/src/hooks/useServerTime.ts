@@ -63,3 +63,20 @@ export function fmtCountdown(deadline: string | null | undefined, serverNow: num
   if (totalMins > 0) return `${totalMins}m`;
   return "< 1m";
 }
+
+// Seconds-level, positively-worded remaining time (no "Expired" wording). Shows
+// seconds under a day so it visibly ticks each second; coarser above a day.
+export function fmtCountdownSec(deadline: string | null | undefined, serverNow: number): string {
+  if (!deadline) return "";
+  const diff = new Date(deadline).getTime() - serverNow;
+  if (diff <= 0) return "0s";
+  const totalSecs = Math.floor(diff / 1000);
+  const days = Math.floor(totalSecs / 86400);
+  const hours = Math.floor((totalSecs % 86400) / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}

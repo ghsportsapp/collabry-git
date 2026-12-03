@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
-import { useServerTime, fmtCountdown } from "@/hooks/useServerTime";
+import { useServerTime, fmtCountdown, fmtCountdownSec } from "@/hooks/useServerTime";
 import { Zap, Clock, CheckCircle, XCircle, MessageCircle, AlertCircle, ChevronDown, ChevronUp, ChevronRight, Package, PackageCheck, CalendarClock, PlusCircle, AlertTriangle, FileText } from "lucide-react";
 import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
 import DealChat from "@/components/DealChat";
@@ -1478,8 +1478,9 @@ function PendingTab({ requests, pendingPaymentDeals, selections = [], apiFetch, 
               </div>
             </div>
             <div style={{ textAlign: "right", flexShrink: 0 }}>
-              <p style={{ color: "rgba(255,255,255,0.70)", fontSize: "clamp(10px, 0.9vw, 11px)", margin: "0 0 4px", fontFamily: POPPINS, textTransform: "uppercase", letterSpacing: "0.06em" }}>Confirm within</p>
-              <p style={{ color: "#f59e0b", fontSize: "clamp(14px, 1.4vw, 18px)", fontWeight: 700, margin: 0, fontFamily: POPPINS }}>{fmtCountdown(s.confirmationDeadline, serverNow)}</p>
+              <p style={{ color: "rgba(255,255,255,0.70)", fontSize: "clamp(10px, 0.9vw, 11px)", margin: "0 0 4px", fontFamily: POPPINS, textTransform: "uppercase", letterSpacing: "0.06em" }}>You have</p>
+              <p style={{ color: "#f59e0b", fontSize: "clamp(14px, 1.4vw, 18px)", fontWeight: 700, margin: 0, fontFamily: POPPINS }}>{fmtCountdownSec(s.confirmationDeadline, serverNow)}</p>
+              <p style={{ color: "rgba(255,255,255,0.55)", fontSize: "clamp(9px, 0.8vw, 10px)", margin: "2px 0 0", fontFamily: POPPINS }}>to accept</p>
             </div>
           </div>
 

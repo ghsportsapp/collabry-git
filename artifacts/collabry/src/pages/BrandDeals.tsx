@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
-import { useServerTime, fmtCountdown } from "@/hooks/useServerTime";
+import { useServerTime, fmtCountdown, fmtCountdownSec } from "@/hooks/useServerTime";
 import { Clock, Handshake, Check, X as XIcon, Eye, ChevronRight, MessageCircle, ChevronDown, ChevronUp, Package, PackageCheck, Truck, FileText, CalendarClock } from "lucide-react";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { openRazorpayCheckout } from "@/lib/razorpay";
@@ -598,10 +598,11 @@ function PendingTab({ requests, pendingPaymentDeals, offers = [], paying, onSimu
           {o.campaignName && (
             <p className="text-white/70 text-[11px] mb-2" style={{ fontFamily: POPPINS }}>From: <span className="text-white/90">{o.campaignName}</span></p>
           )}
-          <div className="rounded-lg p-3 flex items-center gap-2" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.18)" }}>
-            <Clock size={15} color="#fbbf24" style={{ flexShrink: 0 }} />
+          <div className="rounded-lg p-3 flex items-start gap-2" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.18)" }}>
+            <Clock size={15} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
             <span className="text-[12px] text-white/80" style={{ fontFamily: POPPINS }}>
-              Awaiting creator confirmation — expires in {fmtCountdown(o.confirmationDeadline, serverNow)}. The slot re-opens automatically if they don't respond.
+              Creator has <span className="font-semibold text-white">{fmtCountdownSec(o.confirmationDeadline, serverNow)}</span> to accept this deal.
+              <span className="block text-white/55 mt-0.5">If they don't respond in time, the slot reopens automatically.</span>
             </span>
           </div>
         </div>

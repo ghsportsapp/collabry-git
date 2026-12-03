@@ -520,7 +520,7 @@ function PaymentModal({
 
 // ── Modals ───────────────────────────────────────────────────────────────────
 
-function SelectConfirmModal({ app, onClose, onConfirm, slotsFull }: { app: any; onClose: () => void; onConfirm: () => Promise<void>; slotsFull?: boolean }) {
+function SelectConfirmModal({ app, onClose, onConfirm, slotsFull, confirmHours = 72 }: { app: any; onClose: () => void; onConfirm: () => Promise<void>; slotsFull?: boolean; confirmHours?: number }) {
   const [submitting, setSubmitting] = useState(false);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4"
@@ -532,36 +532,45 @@ function SelectConfirmModal({ app, onClose, onConfirm, slotsFull }: { app: any; 
           <h3 className="text-white font-bold text-sm">Select @{app.instagramHandle}?</h3>
           <button onClick={onClose}><XIcon className="w-5 h-5 text-white/80" /></button>
         </div>
-        {slotsFull && (
-          <div className="rounded-xl p-3.5 mb-4" style={{ background: "rgba(239,68,68,0.10)", border: "1px solid rgba(239,68,68,0.30)" }}>
+        {slotsFull ? (
+          <div className="rounded-xl p-3.5 mb-5" style={{ background: "rgba(239,68,68,0.10)", border: "1px solid rgba(239,68,68,0.30)" }}>
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-400" />
-              <p className="text-red-300 text-xs leading-relaxed font-semibold">
-                All slots for this campaign are filled. You cannot select more creators.
-              </p>
+              <div>
+                <p className="text-red-300 text-xs leading-relaxed font-semibold">
+                  All slots for this campaign are filled. You cannot select more creators.
+                </p>
+                <p className="text-white/80 text-xs leading-relaxed mt-2">
+                  Need more slots?{" "}
+                  <a href="/contact-us" className="underline font-semibold" style={{ color: "#E14F69" }}>Contact Us</a>
+                </p>
+              </div>
             </div>
           </div>
+        ) : (
+          <>
+            <div className="rounded-xl p-3.5 mb-3" style={{ background: "rgba(245,158,11,0.10)", border: "1px solid rgba(245,158,11,0.25)" }}>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "#F59E0B" }} />
+                <div>
+                  <p className="text-amber-300 text-xs font-semibold mb-1">{confirmHours}-hour confirmation rule</p>
+                  <p className="text-white/90 text-xs leading-relaxed">
+                    The creator has {confirmHours} hours to start the deal or reject it. If they don't respond, the selection auto-expires and the slot reopens.
+                  </p>
+                </div>
+              </div>
+            </div>
+            {/* Non-blocking warning: selecting consumes a slot that can't be reopened once filled. */}
+            <div className="rounded-xl p-3 mb-5" style={{ background: "rgba(225,79,105,0.10)", border: "1px solid rgba(225,79,105,0.28)" }}>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "#E14F69" }} />
+                <p className="text-white/90 text-xs leading-relaxed">
+                  This will fill <span className="font-semibold">1 slot</span> of your campaign — and this slot won't reopen once filled.
+                </p>
+              </div>
+            </div>
+          </>
         )}
-        <div className="rounded-xl p-3.5 mb-3" style={{ background: "rgba(245,158,11,0.10)", border: "1px solid rgba(245,158,11,0.25)" }}>
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "#F59E0B" }} />
-            <div>
-              <p className="text-amber-300 text-xs font-semibold mb-1">48-hour confirmation rule</p>
-              <p className="text-white/90 text-xs leading-relaxed">
-                The creator has 48 hours to start the deal or reject it. If they don't respond, the selection auto-expires and the slot reopens.
-              </p>
-            </div>
-          </div>
-        </div>
-        {/* Non-blocking warning: selecting consumes a slot that can't be reopened once filled. */}
-        <div className="rounded-xl p-3 mb-5" style={{ background: "rgba(225,79,105,0.10)", border: "1px solid rgba(225,79,105,0.28)" }}>
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "#E14F69" }} />
-            <p className="text-white/90 text-xs leading-relaxed">
-              This will fill <span className="font-semibold">1 slot</span> of your campaign — and this slot won't reopen once filled.
-            </p>
-          </div>
-        </div>
         <div className="flex gap-2">
           <button onClick={onClose}
             className="flex-1 py-2.5 rounded-xl text-white/90 text-xs font-semibold"
@@ -648,9 +657,19 @@ export default function BrandCampaignDetail() {
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [payingDeal, setPayingDeal] = useState<any | null>(null);
+  const [confirmHours, setConfirmHours] = useState(72);
   const { total: creditTotal } = useBrandCredits();
 
   useEffect(() => { if (!authLoading && !brandId) navigate("/login-brand"); }, [brandId, authLoading]);
+
+  // Configurable creator confirmation window (hours) — keep the select modal copy in sync.
+  useEffect(() => {
+    if (!brandId) return;
+    apiFetch("/api/platform-config/campaigns")
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { const h = parseInt(d?.campaign_confirmation_hours); if (!isNaN(h) && h > 0) setConfirmHours(h); })
+      .catch(() => {});
+  }, [brandId, apiFetch]);
 
   const loadCampaign = useCallback(async () => {
     const r = await apiFetch(`/api/brand/campaigns/${id}`);
@@ -1098,7 +1117,7 @@ export default function BrandCampaignDetail() {
       </div>
 
       {confirmApp && (
-        <SelectConfirmModal app={confirmApp} onClose={() => setConfirmApp(null)} onConfirm={() => handleSelect(confirmApp.id)} slotsFull={(campaign?.slotsFilled ?? 0) >= (campaign?.slotCount ?? Infinity)} />
+        <SelectConfirmModal app={confirmApp} onClose={() => setConfirmApp(null)} onConfirm={() => handleSelect(confirmApp.id)} slotsFull={(campaign?.slotsFilled ?? 0) >= (campaign?.slotCount ?? Infinity)} confirmHours={confirmHours} />
       )}
       {payingDeal && (
         <PaymentModal app={payingDeal} onClose={() => setPayingDeal(null)} onConfirm={handlePay} />
