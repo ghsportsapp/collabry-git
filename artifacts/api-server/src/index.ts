@@ -10,6 +10,7 @@ import { startApplicantNotificationJob } from "./lib/jobs/applicantNotification"
 import { startBrandSignupFollowupJob } from "./lib/jobs/brandSignupFollowup";
 import { startDealExpiringSoonJob } from "./lib/jobs/dealExpiringSoon";
 import { startDealResultsSendJob } from "./lib/jobs/dealResultsSend";
+import { startWhiteGloveExpiryReminderJob } from "./lib/jobs/whiteGloveExpiryReminder";
 import { initMatchmakingTables } from "./routes/matchmaking";
 import { activateAllCreditHoldCampaigns } from "./lib/creditHoldActivation";
 import { pool } from "@workspace/db";
@@ -303,6 +304,7 @@ async function bootstrap() {
     startBrandSignupFollowupJob();
     startDealExpiringSoonJob();
     startDealResultsSendJob();
+    startWhiteGloveExpiryReminderJob();
     activateAllCreditHoldCampaigns().catch(e => { logger.error({ err: e }, "startup credit-hold sweep failed"); });
   });
 }

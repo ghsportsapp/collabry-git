@@ -31,6 +31,11 @@ export async function ensureWhiteGloveTable(): Promise<void> {
   await pool.query(`ALTER TABLE "WhiteGlovePurchase" ADD COLUMN IF NOT EXISTS "gstRatePercent" INTEGER`);
   await pool.query(`ALTER TABLE "WhiteGlovePurchase" ADD COLUMN IF NOT EXISTS "gstAmountInr" INTEGER`);
   await pool.query(`ALTER TABLE "WhiteGlovePurchase" ADD COLUMN IF NOT EXISTS "totalAmountInr" INTEGER`);
+  // Expiry-reminder markers (migration 018). One per automation per term:
+  // reminderSentAt = "3 days before" heads-up; expiredNoticeSentAt = "on expiry"
+  // renew nudge. A renewal is a new row with both NULL → newly eligible.
+  await pool.query(`ALTER TABLE "WhiteGlovePurchase" ADD COLUMN IF NOT EXISTS "reminderSentAt" TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE "WhiteGlovePurchase" ADD COLUMN IF NOT EXISTS "expiredNoticeSentAt" TIMESTAMPTZ`);
 }
 
 interface FulfillResult {
