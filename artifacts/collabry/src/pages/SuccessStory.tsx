@@ -131,7 +131,6 @@ export default function SuccessStory() {
                     </button>
                   )}
                 </div>
-                {multi && <p className="text-white/40 text-xs mt-3 tracking-wide">{(index % total) + 1} / {total}</p>}
 
                 {next?.videoUrl && (
                   <video key={`pre-${next.id}`} src={next.videoUrl} preload="metadata" muted playsInline
