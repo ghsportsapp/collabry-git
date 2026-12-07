@@ -1273,6 +1273,13 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
   const rawFdd = num(fdd.rows[0]?.pct);
   const firstDealDiscountPercent = Math.min(100, Math.max(0, isNaN(rawFdd) ? 0 : rawFdd));
 
+  // Brand payment window (admin-editable, days). A direct deal is born
+  // PENDING_PAYMENT; set its paymentDeadlineAt so the payment-timeout sweep can
+  // expire it if the brand never pays, and so the day-3/day-5 reminders fire.
+  const payWindowCfg = await client.query(`SELECT value FROM "PlatformConfig" WHERE key='brand_payment_window_days'`);
+  const payWindowDays = Math.max(1, parseInt(payWindowCfg.rows[0]?.value ?? "7", 10) || 7);
+  const payDeadline = new Date(Date.now() + payWindowDays * 24 * 60 * 60 * 1000);
+
   const ins = await client.query(
     `INSERT INTO "Deal" (id,"requestId","brandId","creatorId",source,status,
        "reelCount","storyCount","postCount",
@@ -1283,9 +1290,9 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
        "max_delivery_days_snapshot","delivery_warning_day_snapshot",
        "max_delivery_extensions_snapshot","brand_response_hours_snapshot",
        "awb_correction_limit_snapshot","image_retention_days_snapshot",
-       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent")
+       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent","paymentDeadlineAt")
      VALUES (gen_random_uuid(),$1,$2,$3,$4,'PENDING_PAYMENT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'NONE',NOW(),
-             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
      RETURNING id`,
     [req0.id, req0.brandId, req0.creatorId, req0.source,
      req0.reelCount, req0.storyCount, req0.postCount,
@@ -1294,7 +1301,8 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
      req0.timelineDays, req0.productRequired, req0.deliveryWindowDays, postedBy,
      snap.maxDeliveryDays, snap.warningDay, snap.maxExtensions,
      snap.brandResponseHours, snap.awbCorrectionLimit, snap.imageRetentionDays,
-     JSON.stringify(snap.splits), gstRate, req0.productImageUrl ?? null, firstDealDiscountPercent]
+     JSON.stringify(snap.splits), gstRate, req0.productImageUrl ?? null, firstDealDiscountPercent,
+     payDeadline.toISOString()]
   );
   const dealId = ins.rows[0].id as string;
 

@@ -111,7 +111,7 @@ router.get("/partial-profile-visibility", async (_req: Request, res: Response): 
 
 // ─── Deal Settings ────────────────────────────────────────────────────────────
 
-const DEAL_KEYS = ["min_timeline_days", "timeline_description_text", "max_deal_finalize_days", "require_courier_awb", "max_script_brief_chars", "max_revision_brief_chars", "first_deal_discount_percent"];
+const DEAL_KEYS = ["min_timeline_days", "timeline_description_text", "max_deal_finalize_days", "require_courier_awb", "max_script_brief_chars", "max_revision_brief_chars", "first_deal_discount_percent", "brand_payment_window_days"];
 
 router.get("/admin/deal-settings", async (_req: Request, res: Response): Promise<void> => {
   const r = await pool.query(`SELECT key, value FROM "PlatformConfig" WHERE key = ANY($1::text[])`, [DEAL_KEYS]);
@@ -124,12 +124,22 @@ router.get("/admin/deal-settings", async (_req: Request, res: Response): Promise
   settings.max_script_brief_chars = settings.max_script_brief_chars ?? "2000";
   settings.max_revision_brief_chars = settings.max_revision_brief_chars ?? "2000";
   settings.first_deal_discount_percent = settings.first_deal_discount_percent ?? "20";
+  settings.brand_payment_window_days = settings.brand_payment_window_days ?? "7";
   res.json(settings);
 });
 
 router.patch("/admin/deal-settings", async (req: Request, res: Response): Promise<void> => {
   const { key, value } = req.body as { key: string; value: string };
   if (!DEAL_KEYS.includes(key)) { res.status(400).json({ error: "Invalid key" }); return; }
+  // Brand payment window: whole number of days a brand has to pay a PENDING_PAYMENT
+  // deal (both direct + campaign) before it expires. Must be a positive integer.
+  if (key === "brand_payment_window_days") {
+    const d = parseInt(String(value), 10);
+    if (isNaN(d) || d < 1) { res.status(400).json({ error: "Payment window must be at least 1 day" }); return; }
+    await setConfig(key, String(d));
+    res.json({ ok: true });
+    return;
+  }
   // The first-deal discount is a percentage locked onto future sends — validate 0–100.
   if (key === "first_deal_discount_percent") {
     const n = Number(value);
@@ -274,6 +284,7 @@ router.get("/platform-config/deal", async (_req: Request, res: Response): Promis
   settings.commission_rate = settings.commission_rate ?? "5";
   settings.gst_rate = settings.gst_rate ?? "18";
   settings.first_deal_discount_percent = settings.first_deal_discount_percent ?? "20";
+  settings.brand_payment_window_days = settings.brand_payment_window_days ?? "7";
   res.json(settings);
 });
 

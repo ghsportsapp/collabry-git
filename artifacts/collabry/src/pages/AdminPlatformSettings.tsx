@@ -38,6 +38,7 @@ const BARTER_DEFAULTS = {
 const DEAL_DEFAULTS = {
   min_timeline_days: "14",
   timeline_description_text: "Allow enough time for the creator to plan, film, and deliver quality content.",
+  brand_payment_window_days: "7",
 };
 
 const SHIPPING_DEFAULTS = {
@@ -322,6 +323,7 @@ export default function AdminPlatformSettings() {
       await Promise.all([
         adminFetch(`${BASE_URL}/api/admin/deal-settings`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "min_timeline_days", value: dealSettings.min_timeline_days }) }),
         adminFetch(`${BASE_URL}/api/admin/deal-settings`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "timeline_description_text", value: dealSettings.timeline_description_text }) }),
+        adminFetch(`${BASE_URL}/api/admin/deal-settings`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "brand_payment_window_days", value: dealSettings.brand_payment_window_days }) }),
       ]);
       setMsg({ text: "Saved", ok: true });
     } catch { setMsg({ text: "Error saving", ok: false }); }
@@ -571,6 +573,7 @@ export default function AdminPlatformSettings() {
             <p className="text-white/70 text-sm mb-5">Configure rules for direct influencer deals initiated through matchmaking or search.</p>
             <div className="grid sm:grid-cols-2 gap-x-6">
               <NumInput label="Minimum timeline (days)" value={dealSettings.min_timeline_days} onChange={setDeal("min_timeline_days")} hint="Minimum days brands must give creators for a deal" />
+              <NumInput label="Brand payment window (days)" value={dealSettings.brand_payment_window_days} onChange={setDeal("brand_payment_window_days")} hint="Time a brand has to pay a confirmed deal (direct + campaign) before it expires. Reminders go out at day 3 and day 5. Min 1." />
             </div>
             <div className="mb-5">
               <label className={labelClass}>Timeline helper text (shown to brands)</label>

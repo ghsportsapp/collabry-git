@@ -11,6 +11,7 @@ import { startBrandSignupFollowupJob } from "./lib/jobs/brandSignupFollowup";
 import { startDealExpiringSoonJob } from "./lib/jobs/dealExpiringSoon";
 import { startDealResultsSendJob } from "./lib/jobs/dealResultsSend";
 import { startWhiteGloveExpiryReminderJob } from "./lib/jobs/whiteGloveExpiryReminder";
+import { startPaymentRemindersJob } from "./lib/jobs/paymentReminders";
 import { initMatchmakingTables } from "./routes/matchmaking";
 import { activateAllCreditHoldCampaigns } from "./lib/creditHoldActivation";
 import { pool } from "@workspace/db";
@@ -46,6 +47,10 @@ async function initDealColumns() {
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "amountSpent" INTEGER`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "resultSent" BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "resultSentAt" TIMESTAMPTZ`);
+  // Brand payment-window reminders (migration 019). Day-3 / Day-5 WhatsApp nudges
+  // while a deal is still PENDING_PAYMENT; one marker per reminder per deal.
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "paymentReminder3SentAt" TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "paymentReminder5SentAt" TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "reelScript" TEXT`);
 }
 
@@ -305,6 +310,7 @@ async function bootstrap() {
     startDealExpiringSoonJob();
     startDealResultsSendJob();
     startWhiteGloveExpiryReminderJob();
+    startPaymentRemindersJob();
     activateAllCreditHoldCampaigns().catch(e => { logger.error({ err: e }, "startup credit-hold sweep failed"); });
   });
 }

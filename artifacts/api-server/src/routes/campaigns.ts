@@ -888,7 +888,8 @@ router.post("/creator/campaigns/:id/applications/:appId/confirm", requireCreator
     const commRate = parseFloat(a.commissionRateAtCreation ?? "5");
     const gstCfg = await client.query(`SELECT value FROM "PlatformConfig" WHERE key='gst_rate'`);
     const gstRate = parseFloat(gstCfg.rows[0]?.value ?? "18") || 18;
-    const payDeadline = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const payWindowDays = Math.max(1, parseInt(await getCfg("brand_payment_window_days", "7"), 10) || 7);
+    const payDeadline = new Date(Date.now() + payWindowDays * 24 * 60 * 60 * 1000);
     const deal = await client.query(
       `INSERT INTO "Deal" (id,"campaignId","brandId","creatorId",source,status,
         "reelCount","storyCount","postCount","agreedPricePerReel","agreedPricePerStory","agreedPricePerPost",
