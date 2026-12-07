@@ -330,6 +330,7 @@ export default function AdminDealSettings({ embedded = false }: { embedded?: boo
   const [settings, setSettings] = useState({
     min_timeline_days: "14",
     timeline_description_text: "Allow enough time for the creator to plan, film, and deliver quality content.",
+    brand_payment_window_days: "7",
     max_deal_finalize_days: "2",
     require_courier_awb: "false",
     max_script_brief_chars: "2000",
@@ -352,9 +353,9 @@ export default function AdminDealSettings({ embedded = false }: { embedded?: boo
     setSaving(true); setMsg(null);
     try {
       const dealPatches = [
-        "min_timeline_days", "timeline_description_text", "max_deal_finalize_days",
-        "require_courier_awb", "max_script_brief_chars", "max_revision_brief_chars",
-        "first_deal_discount_percent",
+        "min_timeline_days", "timeline_description_text", "brand_payment_window_days",
+        "max_deal_finalize_days", "require_courier_awb", "max_script_brief_chars",
+        "max_revision_brief_chars", "first_deal_discount_percent",
       ].map(key => adminFetch(`${BASE_URL}/api/admin/deal-settings`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, value: (settings as any)[key] }),
@@ -408,6 +409,17 @@ export default function AdminDealSettings({ embedded = false }: { embedded?: boo
             onChange={e => setSettings(s => ({ ...s, max_deal_finalize_days: e.target.value }))}
           />
           <p className="text-white/70 text-xs mt-1">Each negotiation round expires after this many days if the recipient doesn't respond</p>
+        </div>
+
+        <div className="mb-5">
+          <label className={labelClass}>Brand payment window (days)</label>
+          <input
+            type="number" min="1" max="365"
+            className={inputClass}
+            value={settings.brand_payment_window_days}
+            onChange={e => setSettings(s => ({ ...s, brand_payment_window_days: e.target.value }))}
+          />
+          <p className="text-white/70 text-xs mt-1">Time a brand has to pay a confirmed deal (direct + campaign) before it expires. Reminders go out at day 3 and day 5. Minimum 1 day.</p>
         </div>
 
         <div className="mb-5">

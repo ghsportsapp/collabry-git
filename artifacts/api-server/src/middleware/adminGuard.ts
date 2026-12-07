@@ -101,6 +101,8 @@ const SECTION_PREFIXES: Array<{ prefix: string; sections: string[] }> = [
   // success-story (showcase stories + the 4 stats)
   { prefix: "/admin/success-stories", sections: ["success-story"] },
   { prefix: "/admin/success-stats", sections: ["success-story"] },
+  // onboarding-tour (6-step brand product tour content)
+  { prefix: "/admin/onboarding-tour", sections: ["onboarding-tour"] },
   // about-us / legal / white-glove / advertisement
   { prefix: "/admin/about-us", sections: ["about-us"] },
   { prefix: "/admin/legal", sections: ["legal"] },

@@ -28,6 +28,7 @@ const SECTIONS: Array<{ key: string; label: string }> = [
   { key: "landing-videos", label: "Videos" },
   { key: "chatbot", label: "Chatbot" },
   { key: "success-story", label: "Success Story" },
+  { key: "onboarding-tour", label: "Onboarding Tour" },
 ];
 const LABEL: Record<string, string> = Object.fromEntries(SECTIONS.map((s) => [s.key, s.label]));
 
