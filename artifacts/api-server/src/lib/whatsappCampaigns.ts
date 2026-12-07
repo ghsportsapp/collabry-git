@@ -39,29 +39,45 @@ export const SELF = "self";
 /**
  * Brand-signup welcome campaign.
  *
- * Replaces "Brand Welcome-Brand" (launch -> 2026-09-23), which was itself
- * replaced by `brand_automation_free_collab`. Navneet's 2026-10 batch swaps it
- * again for `1automation_brandsignup`, a two-param template where BOTH params
- * are the brand's name (confirmed by Navneet — it is not credits).
+ * Replaces "Brand Welcome-Brand" (launch -> 2026-09-23) → `brand_automation_free_collab`
+ * → `1automation_brandsignup` → (2026-12) `1automation_brandsignup20off`, all
+ * two-param templates where BOTH params are the brand's name (confirmed by
+ * Navneet — it is not credits).
  *
  * This is a SWAP, not an addition — WELCOME_CREDITS resolves to exactly one
  * campaign, so a brand can never receive both the old and new message.
  *
  * The env override exists because a campaign name that AiSensy can't resolve
  * is not a no-op: the send throws and the brand gets no welcome at all. If the
- * flow misbehaves, set AISENSY_BRAND_WELCOME_CAMPAIGN=brand_automation_free_collab
- * to fall back, which takes a pm2 reload rather than a redeploy. Any override
- * is sent single-param, since every earlier welcome campaign took one.
+ * flow misbehaves, set AISENSY_BRAND_WELCOME_CAMPAIGN to another LIVE welcome
+ * campaign, which takes a pm2 reload rather than a redeploy. The override is
+ * sent with the SAME two-param shape ([brand, brand]) as the default, so it
+ * must name a two-param welcome template — the pre-2026-10 single-param
+ * campaigns ("brand_automation_free_collab" / "Brand Welcome-Brand") are no
+ * longer valid override targets.
  */
-const BRAND_WELCOME_DEFAULT = "1automation_brandsignup";
+const BRAND_WELCOME_DEFAULT = "1automation_brandsignup20off";
 
 export function brandWelcomeCampaign(): string {
   return process.env["AISENSY_BRAND_WELCOME_CAMPAIGN"]?.trim() || BRAND_WELCOME_DEFAULT;
 }
 
+// Always two-param (brand name twice), default OR override — the live welcome
+// template takes two params and a single-param send would be rejected (400).
 function brandWelcome(): WhatsAppCampaign {
-  const campaign = brandWelcomeCampaign();
-  return campaign === BRAND_WELCOME_DEFAULT ? { campaign, param2: SELF } : { campaign };
+  return { campaign: brandWelcomeCampaign(), param2: SELF };
+}
+
+/**
+ * Brand 2-day-after-signup follow-up (fired by jobs/brandSignupFollowup.ts).
+ * Default `1automation_brandfollowup20off`, single-param ([brand]). Overridable
+ * via AISENSY_BRAND_FOLLOWUP_CAMPAIGN for a pm2-reload rollback to another LIVE
+ * single-param campaign without a redeploy.
+ */
+const BRAND_FOLLOWUP_DEFAULT = "1automation_brandfollowup20off";
+
+export function brandFollowupCampaign(): string {
+  return process.env["AISENSY_BRAND_FOLLOWUP_CAMPAIGN"]?.trim() || BRAND_FOLLOWUP_DEFAULT;
 }
 
 export interface WhatsAppCampaign {
@@ -172,7 +188,9 @@ const SIMPLE: Record<string, WhatsAppCampaign> = {
 
   // ── Added 2026-10 with Navneet's "new 8 campaigns" batch ───────────────
   // Brand follow-up two days after signup — fired by jobs/brandSignupFollowup.ts.
-  BRAND_SIGNUP_FOLLOWUP: { campaign: "2automationfollowupbrand" },
+  // Resolved at call time by brandFollowupCampaign() (env-overridable); this entry
+  // is the single-param fallback shape.
+  BRAND_SIGNUP_FOLLOWUP: { campaign: BRAND_FOLLOWUP_DEFAULT },
   // Creator reminder two days before the deal deadline — fired by
   // jobs/dealExpiringSoon.ts. Deal message, so {{2}} is the brand's name.
   DEAL_EXPIRING_SOON: { campaign: "2_days_left_in_deal_creator", param2: COUNTERPARTY },
@@ -228,6 +246,12 @@ export interface CampaignContext {
   isDealLinked?: boolean;
   /** The Brevo template the call site picked, where that identifies the variant. */
   emailTemplateId?: number | null;
+  /**
+   * True when this deal actually received the first-deal discount — the root
+   * DealRequest.firstDealDiscountPercent > 0. Direct deals only (campaign/barter
+   * never set it). Drives the REQUEST_ACCEPTED→BRAND "pay now" branch.
+   */
+  firstDealDiscount?: boolean;
 }
 
 // DEAL_CANCELLED covers six different situations and the call sites already
@@ -264,7 +288,16 @@ export function resolveWhatsAppCampaign(
   userType: UserType,
   ctx: CampaignContext = {},
 ): WhatsAppCampaign | null {
-  const { dealSource, isDealLinked, emailTemplateId } = ctx;
+  const { dealSource, isDealLinked, emailTemplateId, firstDealDiscount } = ctx;
+  // Brand's deal-accepted "pay now" message. A direct first deal that actually
+  // got the first-deal discount gets the 20%-off template; every other deal
+  // (incl. non-discounted direct deals) gets the standard one. BRAND arm only —
+  // the creator's REQUEST_ACCEPTED (counter accepted) falls through unchanged.
+  if (type === "REQUEST_ACCEPTED" && userType === "BRAND") {
+    return firstDealDiscount
+      ? { campaign: "payment_first_deal_20off", param2: COUNTERPARTY, param3: COUNTERPARTY }
+      : { campaign: "deal_accepted", param2: COUNTERPARTY };
+  }
   // Completion splits four ways on (recipient, barter-or-not) — the same split
   // dealCompletedTemplateId() makes for email. Campaigns 71-74.
   if (type === "DEAL_COMPLETED") {
@@ -306,6 +339,8 @@ export function resolveWhatsAppCampaign(
   // this module first loads and the campaign name is an env-time decision.
   // Two-param on the default campaign (brand name twice), single-param on an env override.
   if (type === "WELCOME_CREDITS") return brandWelcome();
+  // Env-overridable, like the welcome — resolved here, not off the frozen SIMPLE map.
+  if (type === "BRAND_SIGNUP_FOLLOWUP") return { campaign: brandFollowupCampaign() };
   if (BY_USER_TYPE[type]) return BY_USER_TYPE[type][userType] ?? null;
   return SIMPLE[type] ?? null;
 }

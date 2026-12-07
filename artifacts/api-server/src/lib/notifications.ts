@@ -130,6 +130,8 @@ export async function createNotification(n: CreateNotifInput): Promise<void> {
 interface DealMeta {
   params: Record<string, string | number>;
   source: string | null;
+  /** True when the deal's root DealRequest locked a first-deal discount (>0). */
+  firstDealDiscount: boolean;
 }
 
 async function getDealMeta(dealId: string): Promise<DealMeta> {
@@ -141,7 +143,16 @@ async function getDealMeta(dealId: string): Promise<DealMeta> {
               d.source                    AS source,
               b."brandName"  AS brand_name,
               c."fullName"   AS creator_name,
-              COALESCE(camp.name, bart.name, 'your direct deal') AS campaign_name
+              COALESCE(camp.name, bart.name, 'your direct deal') AS campaign_name,
+              -- First-deal discount is locked onto the ROOT DealRequest (direct
+              -- deals only). Follow Deal.requestId → its request → root via
+              -- rootRequestId; >0 means this deal actually received the discount.
+              COALESCE((
+                SELECT root."firstDealDiscountPercent"
+                  FROM "DealRequest" dr
+                  JOIN "DealRequest" root ON root.id = COALESCE(dr."rootRequestId", dr.id)
+                 WHERE dr.id = d."requestId"
+              ), 0)::float AS first_deal_discount_pct
          FROM "Deal" d
          JOIN "Brand"   b ON b.id = d."brandId"
          JOIN "Creator" c ON c.id = d."creatorId"
@@ -151,7 +162,7 @@ async function getDealMeta(dealId: string): Promise<DealMeta> {
       [dealId]
     );
     const row = r.rows[0];
-    if (!row) return { params: {}, source: null };
+    if (!row) return { params: {}, source: null, firstDealDiscount: false };
     const params: Record<string, string | number> = {};
     if (row.brand_name) params["brand_name"] = row.brand_name;
     if (row.creator_name) params["creator_name"] = row.creator_name;
@@ -159,10 +170,14 @@ async function getDealMeta(dealId: string): Promise<DealMeta> {
     if (row.amount != null) params["amount"] = Math.round(Number(row.amount));
     // Creator's take-home after commission — what creator-facing WhatsApp quotes.
     if (row.payout != null) params["payout"] = Math.round(Number(row.payout));
-    return { params, source: row.source ?? null };
+    return {
+      params,
+      source: row.source ?? null,
+      firstDealDiscount: Number(row.first_deal_discount_pct) > 0,
+    };
   } catch (err) {
     logger.debug({ err, dealId }, "Deal email-params lookup failed");
-    return { params: {}, source: null };
+    return { params: {}, source: null, firstDealDiscount: false };
   }
 }
 
@@ -275,12 +290,13 @@ async function dispatchWhatsApp(n: CreateNotifInput): Promise<void> {
   const isDealLinked = n.relatedEntityType?.toUpperCase() === "DEAL" && !!n.relatedEntityId;
   const meta = isDealLinked
     ? await getDealMeta(n.relatedEntityId as string)
-    : { params: {} as Record<string, string | number | null | undefined>, source: null };
+    : { params: {} as Record<string, string | number | null | undefined>, source: null, firstDealDiscount: false };
 
   const camp = resolveWhatsAppCampaign(n.type, n.userType, {
     dealSource: meta.source,
     isDealLinked,
     emailTemplateId: n.emailTemplateId ?? null,
+    firstDealDiscount: meta.firstDealDiscount,
   });
   if (!camp) return;
 
