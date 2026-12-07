@@ -135,6 +135,10 @@ async function initCreatorColumns() {
     `ALTER TABLE "Brand" ADD COLUMN IF NOT EXISTS "passwordResetToken" TEXT`,
     `ALTER TABLE "Brand" ADD COLUMN IF NOT EXISTS "passwordResetTokenExpiry" TIMESTAMPTZ`,
     `ALTER TABLE "Brand" ADD COLUMN IF NOT EXISTS "instagramHandle" TEXT`,
+    // First-time brand onboarding tour: NULL = not yet seen. New signups default
+    // NULL and get the tour; migration 020 backfills existing brands to NOW() so
+    // only post-deploy signups see it. Set on finish/skip.
+    `ALTER TABLE "Brand" ADD COLUMN IF NOT EXISTS "onboardingTourSeenAt" TIMESTAMPTZ`,
     `ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "keyMessage" TEXT`,
     `ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "targetAudienceType" TEXT`,
     `ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "deliveryWindowDays" INTEGER`,

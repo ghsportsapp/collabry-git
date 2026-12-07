@@ -20,7 +20,18 @@ function NumInput({ label, value, onChange, hint }: { label: string; value: stri
   );
 }
 
-type MainTab = "campaign" | "deal" | "shipping" | "revisions";
+type MainTab = "campaign" | "deal" | "shipping" | "revisions" | "tour";
+
+interface TourStepCfg { id: string; title: string; message: string; enabled: boolean }
+// Fixed 6 ids + human labels (what the step points at). Title/message are editable.
+const TOUR_STEP_LABELS: Record<string, string> = {
+  "first-deal": "“Get 20% off your first deal” card",
+  "nav-search": "Search (header nav)",
+  "nav-campaigns": "Campaigns (header nav)",
+  "success-story": "“See Our Success Story” section",
+  "nav-white-glove": "White Glove (header nav)",
+  "nav-connect": "Connect Now (header nav — desktop only)",
+};
 type CampaignSubTab = "paid" | "barter";
 type CampaignSection = "settings" | "list";
 
@@ -260,6 +271,7 @@ export default function AdminPlatformSettings() {
   const [barterSettings, setBarterSettings] = useState(BARTER_DEFAULTS);
   const [dealSettings, setDealSettings] = useState(DEAL_DEFAULTS);
   const [shippingSettings, setShippingSettings] = useState(SHIPPING_DEFAULTS);
+  const [tourSteps, setTourSteps] = useState<TourStepCfg[]>([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -280,7 +292,24 @@ export default function AdminPlatformSettings() {
         }));
       }
     }).catch(() => {});
+    adminFetch(`${BASE_URL}/api/platform-config/onboarding-tour`).then(r => r.ok ? r.json() : null)
+      .then((d: { steps?: TourStepCfg[] } | null) => { if (d?.steps) setTourSteps(d.steps); }).catch(() => {});
   }, [adminFetch]);
+
+  const setTourStep = (id: string, patch: Partial<TourStepCfg>) =>
+    setTourSteps(steps => steps.map(s => s.id === id ? { ...s, ...patch } : s));
+
+  const saveTour = async () => {
+    setSaving(true); setMsg(null);
+    try {
+      const r = await adminFetch(`${BASE_URL}/api/admin/onboarding-tour`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ steps: tourSteps }),
+      });
+      setMsg(r.ok ? { text: "Saved", ok: true } : { text: "Error saving", ok: false });
+    } catch { setMsg({ text: "Network error", ok: false }); }
+    finally { setSaving(false); setTimeout(() => setMsg(null), 2500); }
+  };
 
   const setCamp = (key: string) => (v: string) => setCampaignSettings(s => ({ ...s, [key]: v }));
   const setBarter = (key: string) => (v: string) => setBarterSettings(s => ({ ...s, [key]: v }));
@@ -335,6 +364,7 @@ export default function AdminPlatformSettings() {
     { key: "deal", label: "Deal Settings" },
     { key: "shipping", label: "Product Shipping" },
     { key: "revisions", label: "Revision Reasons" },
+    { key: "tour", label: "Onboarding Tour" },
   ];
 
   return (
@@ -584,6 +614,49 @@ export default function AdminPlatformSettings() {
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold text-sm text-white disabled:opacity-60"
               style={{ background: PINK }}>
               <Save className="w-4 h-4" />{saving ? "Saving…" : "Save Settings"}
+            </button>
+          </div>
+        )}
+
+        {/* Onboarding Tour Tab */}
+        {mainTab === "tour" && (
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
+            <h2 className="text-white font-semibold mb-1">Brand Onboarding Tour</h2>
+            <p className="text-white/70 text-sm mb-5">
+              The 6-step spotlight tour shown once to new brands on their first home visit. Edit each step's title and
+              message, or turn a step off. Steps are fixed — they can't be reordered, added, or removed.
+            </p>
+            <div className="space-y-4">
+              {tourSteps.map((step, i) => (
+                <div key={step.id} className="rounded-xl p-4" style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div className="min-w-0">
+                      <p className="text-white font-semibold text-sm">Step {i + 1}</p>
+                      <p className="text-white/50 text-xs mt-0.5">{TOUR_STEP_LABELS[step.id] ?? step.id}</p>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer flex-shrink-0">
+                      <span className="text-white/70 text-xs">{step.enabled ? "Enabled" : "Disabled"}</span>
+                      <button type="button" onClick={() => setTourStep(step.id, { enabled: !step.enabled })}
+                        className="relative w-10 h-5 rounded-full transition-colors"
+                        style={{ background: step.enabled ? PINK : "rgba(255,255,255,0.2)" }}>
+                        <span className="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all"
+                          style={{ left: step.enabled ? 22 : 2 }} />
+                      </button>
+                    </label>
+                  </div>
+                  <label className={labelClass}>Title</label>
+                  <input className={inputClass + " mb-3"} value={step.title}
+                    onChange={e => setTourStep(step.id, { title: e.target.value })} />
+                  <label className={labelClass}>Message</label>
+                  <textarea rows={2} className={inputClass + " resize-none"} value={step.message}
+                    onChange={e => setTourStep(step.id, { message: e.target.value })} />
+                </div>
+              ))}
+            </div>
+            <button onClick={saveTour} disabled={saving || tourSteps.length === 0}
+              className="mt-5 flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold text-sm text-white disabled:opacity-60"
+              style={{ background: PINK }}>
+              <Save className="w-4 h-4" />{saving ? "Saving…" : "Save Tour"}
             </button>
           </div>
         )}

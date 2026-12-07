@@ -18,9 +18,11 @@ const GRADIENT = "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,1
  *   variant="banner"       → full gradient section (brand home)
  *   variant="strip"        → slim full-width strip (search page / creator profile top)
  */
-export function FirstDealOfferBanner({ variant = "strip", className = "" }: {
+export function FirstDealOfferBanner({ variant = "strip", className = "", tourId }: {
   variant?: "notification" | "banner" | "strip";
   className?: string;
+  /** Optional data-tour anchor for the onboarding tour (only the notification variant). */
+  tourId?: string;
 }) {
   const { eligible, percent } = useFirstDealOffer();
   if (!eligible || percent <= 0) return null;
@@ -42,6 +44,7 @@ export function FirstDealOfferBanner({ variant = "strip", className = "" }: {
   if (variant === "notification") {
     return (
       <div className={`flex items-start gap-3 rounded-2xl px-4 py-3.5 ${className}`}
+        {...(tourId ? { "data-tour": tourId } : {})}
         style={{ background: GRADIENT, border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}>
         <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5"
           style={{ background: "rgba(240,24,122,0.2)", border: "1px solid rgba(240,24,122,0.4)" }}>

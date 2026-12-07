@@ -871,4 +871,86 @@ router.patch("/admin/advertise-brand", async (req: Request, res: Response): Prom
   res.json({ ok: true });
 });
 
+/* ── Brand onboarding tour (6-step product tour) ───────────────
+ * Fixed set of 6 steps in fixed order. The admin may only edit each step's
+ * title + message and toggle it on/off — the sanitizer keys stored values by a
+ * known id and ignores unknown/missing ids, so steps can never be added,
+ * removed, or reordered. Mirrors the White Glove JSON-config pattern. */
+const ONBOARDING_TOUR_KEY = "onboarding_tour_content";
+
+export interface OnboardingTourStep { id: string; title: string; message: string; enabled: boolean }
+export interface OnboardingTourContent { steps: OnboardingTourStep[] }
+
+const ONBOARDING_TOUR_DEFAULT: OnboardingTourContent = {
+  steps: [
+    { id: "first-deal",      title: "Get 20% off your first deal", message: "Your very first direct deal gets an automatic discount — we take less, your creator is still paid in full.", enabled: true },
+    { id: "nav-search",      title: "Search creators",             message: "Browse creators manually and filter by category, audience, price, and rating to find your perfect match.", enabled: true },
+    { id: "nav-campaigns",   title: "Post a campaign",             message: "Launch a paid or barter campaign, let creators apply, then shortlist and pick the best fit.", enabled: true },
+    { id: "success-story",   title: "See our success stories",     message: "Real brands, real results. See how others have grown with Collabry creators.", enabled: true },
+    { id: "nav-white-glove", title: "White Glove service",         message: "Short on time? Our team runs your creator marketing end to end while you simply approve.", enabled: true },
+    { id: "nav-connect",     title: "Connect with us",             message: "Need a hand getting started? Reach out any time for free 1-to-1 setup support.", enabled: true },
+  ],
+};
+
+// The 6 canonical ids, in the order they must always appear.
+const TOUR_STEP_IDS = ONBOARDING_TOUR_DEFAULT.steps.map(s => s.id);
+
+export async function getOnboardingTour(): Promise<OnboardingTourContent> {
+  const result = await pool.query(`SELECT value FROM "PlatformConfig" WHERE key=$1`, [ONBOARDING_TOUR_KEY]);
+  let stored: Record<string, Partial<OnboardingTourStep>> = {};
+  if (result.rows.length > 0) {
+    try {
+      const p = JSON.parse(result.rows[0].value) as Partial<OnboardingTourContent>;
+      if (Array.isArray(p.steps)) {
+        for (const s of p.steps) {
+          if (s && typeof s.id === "string" && TOUR_STEP_IDS.includes(s.id)) stored[s.id] = s;
+        }
+      }
+    } catch { stored = {}; }
+  }
+  // Rebuild strictly from the canonical list so order/count can't drift.
+  const steps = ONBOARDING_TOUR_DEFAULT.steps.map(def => {
+    const s = stored[def.id] ?? {};
+    return {
+      id: def.id,
+      title: typeof s.title === "string" && s.title.trim() ? s.title.trim() : def.title,
+      message: typeof s.message === "string" && s.message.trim() ? s.message.trim() : def.message,
+      enabled: typeof s.enabled === "boolean" ? s.enabled : def.enabled,
+    };
+  });
+  return { steps };
+}
+
+// Public read — the brand home fetches this. No-store so admin edits show immediately.
+router.get("/platform-config/onboarding-tour", async (_req: Request, res: Response): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  res.json(await getOnboardingTour());
+});
+
+router.patch("/admin/onboarding-tour", async (req: Request, res: Response): Promise<void> => {
+  const body = req.body as Partial<OnboardingTourContent>;
+  const incoming: Record<string, Partial<OnboardingTourStep>> = {};
+  if (Array.isArray(body.steps)) {
+    for (const s of body.steps) {
+      if (s && typeof s.id === "string" && TOUR_STEP_IDS.includes(s.id)) incoming[s.id] = s;
+    }
+  }
+  const payload: OnboardingTourContent = {
+    steps: ONBOARDING_TOUR_DEFAULT.steps.map(def => {
+      const s = incoming[def.id] ?? {};
+      return {
+        id: def.id,
+        title: typeof s.title === "string" && s.title.trim() ? s.title.trim() : def.title,
+        message: typeof s.message === "string" && s.message.trim() ? s.message.trim() : def.message,
+        enabled: typeof s.enabled === "boolean" ? s.enabled : def.enabled,
+      };
+    }),
+  };
+  await pool.query(
+    `INSERT INTO "PlatformConfig" (id,key,value,description,"updatedAt") VALUES (gen_random_uuid(),$1,$2,$3,NOW()) ON CONFLICT (key) DO UPDATE SET value=$2,"updatedAt"=NOW()`,
+    [ONBOARDING_TOUR_KEY, JSON.stringify(payload), "Brand onboarding tour steps"]
+  );
+  res.json({ ok: true });
+});
+
 export default router;

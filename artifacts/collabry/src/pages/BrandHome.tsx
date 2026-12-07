@@ -23,6 +23,8 @@ import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import { useBrandLandingContent } from "@/hooks/useBrandLandingContent";
 import BrandSignupPopup, { parsePopupImage, type PopupImage } from "@/components/BrandSignupPopup";
 import { FirstDealOfferBanner } from "@/components/FirstDealOffer";
+import BrandOnboardingTour from "@/components/BrandOnboardingTour";
+import { useBrandOnboardingTour } from "@/hooks/useBrandOnboardingTour";
 import HowItWorks from "@/components/landing/HowItWorks";
 import ComparisonTable from "@/components/landing/ComparisonTable";
 
@@ -168,6 +170,13 @@ export default function BrandHome() {
     return () => { alive = false; };
   }, [brandId, apiFetch]);
 
+  // First-time onboarding tour (new signups only; account-level show-once).
+  // Decided ONLY from a fresh /api/brand/profile fetch — never the (possibly
+  // stale, pre-feature) cached brand object — so a returning brand can't flash
+  // the tour from a cache that lacks onboardingTourSeenAt.
+  const [tourSeenAt, setTourSeenAt] = useState<string | null | undefined>(undefined);
+  const tour = useBrandOnboardingTour(brandId, apiFetch, tourSeenAt);
+
   const c = useBrandLandingContent();
 
   // ── Welcome popup (shown over the HOME page, exactly once right after signup) ──
@@ -205,6 +214,7 @@ export default function BrandHome() {
     if (!brandId) return;
     setBrand(readCache(brandCacheKey));
     setStats(readCache<Stats>(statsCacheKey) ?? ZERO_STATS);
+    setTourSeenAt(undefined); // re-decide from the next fresh profile fetch
   }, [brandId, brandCacheKey, statsCacheKey]);
 
   useEffect(() => {
@@ -214,6 +224,7 @@ export default function BrandHome() {
         const d = await r.json();
         const b = d?.brand ?? d;
         setBrand(b); writeCache(brandCacheKey, b);
+        setTourSeenAt(b?.onboardingTourSeenAt ?? null);
       }
     });
     apiFetch("/api/brand/stats").then(async r => {
@@ -289,6 +300,12 @@ export default function BrandHome() {
         <BrandSignupPopup image={signupPopup} onClose={() => setSignupPopup(null)} />
       )}
 
+      {/* First-time onboarding spotlight tour (new signups only). Deferred until
+          the welcome popup is dismissed so they don't overlap. */}
+      {tour.active && !signupPopup && (
+        <BrandOnboardingTour steps={tour.steps} onClose={tour.finish} />
+      )}
+
       <div className="max-w-6xl mx-auto px-4 pt-6 pb-4">
 
         {/* ── Profile row (always full width) ── */}
@@ -320,7 +337,7 @@ export default function BrandHome() {
         </div>
 
         {/* ── First-deal offer: in-app notification (only while eligible) ── */}
-        <FirstDealOfferBanner variant="notification" className="mb-5" />
+        <FirstDealOfferBanner variant="notification" className="mb-5" tourId="first-deal" />
 
         {/* ── Total Spent ── */}
         <TotalSpentWidget apiFetch={apiFetch} />
@@ -448,6 +465,7 @@ export default function BrandHome() {
 
         {/* ── See Our Success Story (full-width, below White Glove) ── */}
         <button
+          data-tour="success-story"
           onClick={() => navigate("/success-story")}
           className="w-full rounded-2xl px-4 py-3.5 mb-5 flex items-center justify-center gap-2 text-white font-semibold text-sm transition-all hover:scale-[1.01]"
           style={{ background: "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,100,0.14) 50%, rgba(60,0,80,0.18) 100%)", border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}

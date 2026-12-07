@@ -100,11 +100,11 @@ export const PINK = "#E14F69";
 export const BG = "#0A0A0F";
 
 const NAV_TABS = [
-  { icon: Home, label: "Home", path: "/home-brand", badgeKey: null as null },
-  { icon: Search, label: "Search", path: "/home-brand/search", badgeKey: null as null },
-  { icon: Megaphone, label: "Campaigns", path: "/home-brand/campaigns", badgeKey: "campaigns" as const },
-  { icon: Handshake, label: "Deals", path: "/home-brand/deals", badgeKey: "deals" as const },
-  { icon: Crown, label: "White Glove", path: "/white-glove-service", badgeKey: null as null },
+  { icon: Home, label: "Home", path: "/home-brand", badgeKey: null as null, tour: null as string | null },
+  { icon: Search, label: "Search", path: "/home-brand/search", badgeKey: null as null, tour: "nav-search" },
+  { icon: Megaphone, label: "Campaigns", path: "/home-brand/campaigns", badgeKey: "campaigns" as const, tour: "nav-campaigns" },
+  { icon: Handshake, label: "Deals", path: "/home-brand/deals", badgeKey: "deals" as const, tour: null as string | null },
+  { icon: Crown, label: "White Glove", path: "/white-glove-service", badgeKey: null as null, tour: "nav-white-glove" },
 ];
 
 const PROFILE_PATH = "/home-brand/profile";
@@ -228,6 +228,7 @@ function BrandHeader({ credits, onLocked, badges, clearBadge }: { credits: numbe
               const hasNew = !!(tab.badgeKey && badges && badges[tab.badgeKey] > 0);
               return (
                 <button key={tab.path}
+                  {...(tab.tour ? { "data-tour": tab.tour } : {})}
                   onClick={() => handleDesktopTabClick(tab)}
                   className="relative px-4 py-2 text-sm font-medium transition-colors"
                   style={{ color: active ? PINK : "rgba(255,255,255,0.90)", fontFamily: POPPINS }}>
@@ -246,6 +247,7 @@ function BrandHeader({ credits, onLocked, badges, clearBadge }: { credits: numbe
               const active = location === "/contact-us" || location === "/about-us";
               return (
                 <button onClick={() => navigate("/contact-us")}
+                  data-tour="nav-connect"
                   className="relative px-4 py-2 text-sm font-medium transition-colors"
                   style={{ color: active ? PINK : "rgba(255,255,255,0.90)", fontFamily: POPPINS }}>
                   Connect Now
@@ -357,6 +359,7 @@ function BrandNavRow({ onLocked: _onLocked, badges, clearBadge }: { onLocked: (m
         const hasNew = !!(tab.badgeKey && badges && badges[tab.badgeKey] > 0);
         return (
           <button key={tab.path}
+            {...(tab.tour ? { "data-tour": tab.tour } : {})}
             onClick={() => handleClick(tab)}
             className="relative flex flex-col items-center gap-1 py-2.5 rounded-xl transition-all"
             style={{ background: active ? PINK : "rgba(255,255,255,0.05)" }}>

@@ -11,6 +11,7 @@ router.get("/brand/profile", requireBrand, async (req: Request, res: Response): 
   const brandResult = await pool.query(
     `SELECT b.id, b."brandName", b."contactName", b.email, b."websiteUrl", b."categoryId", b."subcategoryId",
      b."instagramHandle", b."logoUrl", b.bio, b."creditBalance", b."freeCreditsExpiry", b.status, b."createdAt",
+     b."onboardingTourSeenAt",
      c.name as "categoryName", s.name as "subcategoryName"
      FROM "Brand" b
      LEFT JOIN "Category" c ON c.id = b."categoryId"
@@ -39,6 +40,17 @@ router.get("/brand/profile", requireBrand, async (req: Request, res: Response): 
     credits: creditsResult.rows,
     customFields: customFieldsResult.rows,
   });
+});
+
+// Mark the first-time onboarding tour as seen (on finish OR skip). Idempotent:
+// only stamps the first time, so a later call can't shift the timestamp.
+router.post("/brand/onboarding-tour/seen", requireBrand, async (req: Request, res: Response): Promise<void> => {
+  const brandId = (req as any).brandId as string;
+  await pool.query(
+    `UPDATE "Brand" SET "onboardingTourSeenAt"=NOW() WHERE id=$1 AND "onboardingTourSeenAt" IS NULL`,
+    [brandId]
+  );
+  res.json({ ok: true });
 });
 
 router.patch("/brand/profile", requireBrand, async (req: Request, res: Response): Promise<void> => {
