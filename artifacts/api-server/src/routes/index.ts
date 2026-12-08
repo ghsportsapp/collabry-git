@@ -47,6 +47,7 @@ import whiteGloveRouter from "./whiteGlove";
 import advertisePurchaseRouter from "./advertisePurchase";
 import adsRouter from "./ads";
 import adLeadsRouter from "./adLeads";
+import leadsRouter from "./leads";
 import adminManageAdminsRouter from "./adminManageAdmins";
 import chatbotRouter from "./chatbot";
 import { adminGuard } from "../middleware/adminGuard";
@@ -104,6 +105,7 @@ router.use(whiteGloveRouter);
 router.use(advertisePurchaseRouter);
 router.use(adsRouter);
 router.use(adLeadsRouter);
+router.use(leadsRouter);
 router.use(adminManageAdminsRouter);
 router.use(chatbotRouter);
 

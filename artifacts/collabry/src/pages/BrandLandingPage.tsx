@@ -9,6 +9,8 @@ import CollabModes from "@/components/landing/CollabModes";
 import ComparisonTable from "@/components/landing/ComparisonTable";
 import LandingPageVideoSection from "@/components/landing/LandingPageVideoSection";
 import Footer from "@/components/landing/Footer";
+import LeadCapturePopup from "@/components/LeadCapturePopup";
+import { useBrandAuth } from "@/contexts/BrandAuthContext";
 
 const PINK = "#E14F69";
 const BG = "#0A0A0F";
@@ -289,6 +291,9 @@ export default function BrandLandingPage() {
 
   const banners = normalizeBanners(c.getJson("brand.hero.banners"));
   const [heroOverlayActive, setHeroOverlayActive] = useState(false);
+  // Skip the lead popup for a resolved logged-in brand (never while auth is still loading).
+  const brandAuth = useBrandAuth();
+  const authResolvedLoggedIn = !brandAuth.loading && !!brandAuth.brandId;
 
   return (
     <div ref={containerRef} className="min-h-screen" style={{ background: BG }}>
@@ -354,6 +359,8 @@ export default function BrandLandingPage() {
       </main>
 
       <Footer />
+
+      <LeadCapturePopup skip={authResolvedLoggedIn} />
     </div>
   );
 }

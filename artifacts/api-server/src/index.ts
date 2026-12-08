@@ -18,6 +18,7 @@ import { pool } from "@workspace/db";
 import { ensureExtensionTable } from "./routes/dealExtensions";
 import { ensureWhiteGloveTable } from "./routes/whiteGlove";
 import { ensureAdvertisePurchaseTable } from "./routes/advertisePurchase";
+import { ensureLeadTable } from "./routes/leads";
 import { isWhatsAppEnabled } from "./lib/aisensy";
 
 const rawPort = process.env["PORT"];
@@ -280,6 +281,13 @@ async function bootstrap() {
     logger.info("initInvoiceSystem complete");
   } catch (e) {
     logger.error({ err: e }, "initInvoiceSystem failed — continuing");
+  }
+
+  try {
+    await ensureLeadTable();
+    logger.info("ensureLeadTable complete");
+  } catch (e) {
+    logger.error({ err: e }, "ensureLeadTable failed — continuing");
   }
 
   try {

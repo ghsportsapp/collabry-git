@@ -953,4 +953,71 @@ router.patch("/admin/onboarding-tour", async (req: Request, res: Response): Prom
   res.json({ ok: true });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Brand-landing lead-capture popup content. Admin-editable copy for the
+// exit-intent popup on the public /brand page. Mirrors the onboarding-tour
+// JSON-config pattern: a sanitizer merges stored values over defaults so the
+// shape can never drift, a public GET feeds the popup, an admin PATCH saves it.
+// ─────────────────────────────────────────────────────────────────────────────
+const LEAD_POPUP_KEY = "lead_popup_content";
+
+export interface LeadPopupContent {
+  heading: string;
+  subheading: string;
+  message: string;
+  buttonText: string;
+  imageUrl: string;
+  thankYouText: string;
+  enabled: boolean;
+}
+
+const LEAD_POPUP_DEFAULT: LeadPopupContent = {
+  heading: "Wait — don't leave empty-handed! 🎁",
+  subheading: "Your first deal is on us (sort of).",
+  message: "Drop your WhatsApp number and we'll send you flat 20% OFF your first deal — plus how 1,500+ brands are winning with creators on Collabry.",
+  buttonText: "Get My 20% Off",
+  imageUrl: "",
+  thankYouText: "You're in! 🎉 Check your WhatsApp — details are on the way.",
+  enabled: true,
+};
+
+function sanitizeLeadPopup(stored: Partial<LeadPopupContent> | null | undefined): LeadPopupContent {
+  const s = stored ?? {};
+  const strField = (v: unknown, def: string): string => (typeof v === "string" ? v : def);
+  return {
+    heading: strField(s.heading, LEAD_POPUP_DEFAULT.heading),
+    subheading: strField(s.subheading, LEAD_POPUP_DEFAULT.subheading),
+    message: strField(s.message, LEAD_POPUP_DEFAULT.message),
+    buttonText: strField(s.buttonText, LEAD_POPUP_DEFAULT.buttonText).trim() || LEAD_POPUP_DEFAULT.buttonText,
+    imageUrl: strField(s.imageUrl, LEAD_POPUP_DEFAULT.imageUrl),
+    thankYouText: strField(s.thankYouText, LEAD_POPUP_DEFAULT.thankYouText),
+    enabled: typeof s.enabled === "boolean" ? s.enabled : LEAD_POPUP_DEFAULT.enabled,
+  };
+}
+
+export async function getLeadPopup(): Promise<LeadPopupContent> {
+  const result = await pool.query(`SELECT value FROM "PlatformConfig" WHERE key=$1`, [LEAD_POPUP_KEY]);
+  if (result.rows.length === 0) return { ...LEAD_POPUP_DEFAULT };
+  try {
+    return sanitizeLeadPopup(JSON.parse(result.rows[0].value) as Partial<LeadPopupContent>);
+  } catch {
+    return { ...LEAD_POPUP_DEFAULT };
+  }
+}
+
+// Public read — the landing popup fetches this. No-store so admin edits show immediately.
+router.get("/platform-config/lead-popup", async (_req: Request, res: Response): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  res.json(await getLeadPopup());
+});
+
+router.patch("/admin/lead-popup", async (req: Request, res: Response): Promise<void> => {
+  const payload = sanitizeLeadPopup(req.body as Partial<LeadPopupContent>);
+  await pool.query(
+    `INSERT INTO "PlatformConfig" (id,key,value,description,"updatedAt") VALUES (gen_random_uuid(),$1,$2,$3,NOW()) ON CONFLICT (key) DO UPDATE SET value=$2,"updatedAt"=NOW()`,
+    [LEAD_POPUP_KEY, JSON.stringify(payload), "Brand landing lead-capture popup content"]
+  );
+  res.json({ ok: true });
+});
+
 export default router;

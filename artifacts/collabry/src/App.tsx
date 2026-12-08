@@ -55,6 +55,7 @@ const AdminCampaignsPage = lazy(() => import("@/pages/AdminCampaigns"));
 const AdminBarterPage = lazy(() => import("@/pages/AdminBarter"));
 const AdminPlatformSettings = lazy(() => import("@/pages/AdminPlatformSettings"));
 const AdminOnboardingTour = lazy(() => import("@/pages/AdminOnboardingTour"));
+const AdminLeads = lazy(() => import("@/pages/AdminLeads"));
 const AdminCampaignSettings = lazy(() => import("@/pages/AdminCampaignSettings"));
 const AdminDealSettings = lazy(() => import("@/pages/AdminDealSettings"));
 const AdminCampaignManagement = lazy(() => import("@/pages/AdminCampaignManagement"));
@@ -167,6 +168,7 @@ function Router() {
       <AR path="/admin-collabryangad/barter" component={AdminBarterPage as any} section="campaign-management" />
       <AR path="/admin-collabryangad/platform-settings" component={AdminPlatformSettings} section="super" />
       <AR path="/admin-collabryangad/onboarding-tour" component={AdminOnboardingTour} section="onboarding-tour" />
+      <AR path="/admin-collabryangad/leads" component={AdminLeads} section="leads" />
       <AR path="/admin-collabryangad/deal-settings" component={AdminDealSettings as any} section="deal-management" />
       <AR path="/admin-collabryangad/campaign-settings" component={AdminCampaignSettings as any} section="campaign-management" />
       <AR path="/admin-collabryangad/brand-landing" component={AdminBrandLandingEditor} section="brand-landing" />
