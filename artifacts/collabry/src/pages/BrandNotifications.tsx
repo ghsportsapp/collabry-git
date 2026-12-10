@@ -100,7 +100,7 @@ function getNotifUrl(n: any): string | null {
     return entityId ? `/home-brand/deals?tab=completed&deal=${id}` : "/home-brand/deals?tab=completed";
 
   // Cancelled / refund outcomes — the deal lives on the Cancelled tab.
-  if (["DEAL_CANCELLED", "DEAL_EXPIRED", "REFUND_TO_BRAND",
+  if (["DEAL_CANCELLED", "DEAL_CANCELLED_BY_ADMIN", "DEAL_EXPIRED", "REFUND_TO_BRAND",
        "AWB_WRONG_AUTO_CANCEL", "PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-brand/deals?tab=cancelled&deal=${id}` : "/home-brand/deals?tab=cancelled";
 

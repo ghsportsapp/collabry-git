@@ -104,7 +104,7 @@ function getNotifUrl(n: any): string | null {
   if (type === "PAYOUT_PENDING_KYC" || type === "DEAL_COMPLETE_KYC_NEEDED") return "/home-creator/profile#kyc";
 
   // Cancelled / resolved
-  if (["DEAL_CANCELLED", "NON_DELIVERY_RESOLVED", "DEAL_EXPIRED",
+  if (["DEAL_CANCELLED", "DEAL_CANCELLED_BY_ADMIN", "NON_DELIVERY_RESOLVED", "DEAL_EXPIRED",
        "AWB_WRONG_AUTO_CANCEL", "PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-creator/deals?tab=cancelled&deal=${id}` : "/home-creator/deals?tab=cancelled";
 

@@ -784,15 +784,23 @@ router.post("/brand/requests/:id/stay-on-original", requireBrand, async (req: Re
    queries and the per-tab counts so the two can't drift. PENDING_PAYMENT is the
    only Deal status under "pending"; the rest of the pending/cancelled slabs are
    DealRequest rows + SELECTED campaign/barter offers, folded in below. */
-const LIVE_STATUSES = [
+export const LIVE_STATUSES = [
   "LIVE","IN_ESCROW","IN_PROGRESS","DELIVERED","REVIEW","DISPUTE",
   "CONCEPT_SUBMITTED","CONCEPT_APPROVED","PRODUCT_SHIPPED","PRODUCT_RECEIVED",
   "PRODUCT_ISSUE_RAISED","AWAITING_CREATOR_ISSUE_DECISION","NON_DELIVERY_REPORTED",
   "CONTENT_UPLOADED","REVISION_REQUESTED",
   "POST_LIVE_PENDING","URL_FLAGGED","FINAL_POST_CONFIRMED","OVERDUE",
 ];
-const COMPLETED_STATUSES = ["COMPLETED","CONTENT_APPROVED","DISPUTE_WINDOW_OPEN","DISPUTED"];
-const CANCELLED_STATUSES = ["CANCELLED","REJECTED","EXPIRED"];
+export const COMPLETED_STATUSES = ["COMPLETED","CONTENT_APPROVED","DISPUTE_WINDOW_OPEN","DISPUTED"];
+export const CANCELLED_STATUSES = ["CANCELLED","REJECTED","EXPIRED"];
+
+/* Admin "cancel any deal" gate: cancel is allowed only for the PENDING-tab
+   (PENDING_PAYMENT) + LIVE-tab statuses. COMPLETED-tab + already-terminal
+   (cancelled/rejected/expired) deals are blocked. Shared by the admin endpoint
+   and kept here so it can't drift from the tab/status groups above. */
+export function canCancelDeal(status: string): boolean {
+  return !COMPLETED_STATUSES.includes(status) && !CANCELLED_STATUSES.includes(status);
+}
 
 /* Per-tab counts for the four deal slabs, computed independent of the tab the
    client is viewing so every slab shows a live badge. Reuses the status groups

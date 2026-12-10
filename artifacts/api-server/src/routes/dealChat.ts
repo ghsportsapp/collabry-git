@@ -4,6 +4,8 @@ import { requireBrand } from "../middleware/requireBrand";
 import { requireCreator } from "../middleware/requireCreator";
 import { createSystemMessage } from "../lib/dealChat";
 import { createNotification } from "../lib/notifications";
+import { createPopup } from "../lib/popups";
+import { canCancelDeal } from "./dealsNegotiation";
 
 const router: IRouter = Router();
 
@@ -339,24 +341,109 @@ router.post("/admin/deals/:id/extend-timeline", async (req: Request, res: Respon
   res.json({ ok: true });
 });
 
-// ─── Admin: Cancel deal ────────────────────────────────────────────────────────
+// ─── Admin: Cancel ANY deal (status-only, with reason) ──────────────────────────
+// Cancel is allowed only for PENDING-tab + LIVE-tab statuses; COMPLETED-tab and
+// already-terminal deals are blocked (409). This does NOT move escrow or refund
+// money — refunds stay a separate admin action ("Refund Brand"). Both parties are
+// notified (in-app + popup + WhatsApp); campaign/barter slots are reopened.
 router.post("/admin/deals/:id/cancel", async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as any).adminId as string;
   const { id } = req.params as Record<string, string>;
-  const { reason } = req.body ?? {};
-  if (!reason) { res.status(400).json({ error: "reason required" }); return; }
+  const reason = ((req.body?.reason as string | undefined) ?? "").trim();
+  if (!reason) { res.status(400).json({ error: "Cancellation reason is required" }); return; }
+  if (!id) { res.status(400).json({ error: "Deal id required" }); return; }
 
-  await pool.query(`UPDATE "Deal" SET status='CANCELLED' WHERE id=$1`, [id]);
+  // Idempotent boot ALTERs apply these too; keep here so the endpoint is
+  // self-sufficient before migration 022 is run.
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "cancelReason" TEXT`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "cancelledByAdminId" UUID`);
+
+  let participants: { brandId: string; creatorId: string } | null = null;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const dealRes = await client.query(
+      `SELECT status, "brandId", "creatorId" FROM "Deal" WHERE id=$1 FOR UPDATE`,
+      [id]
+    );
+    if (dealRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ error: "Deal not found" });
+      return;
+    }
+    const d = dealRes.rows[0];
+    // Idempotency guard: re-check under the row lock. Already-terminal or
+    // completed deals cannot be cancelled.
+    if (!canCancelDeal(d.status)) {
+      await client.query("ROLLBACK");
+      res.status(409).json({
+        error: `Cannot cancel a deal in status ${d.status}. Completed and already-cancelled deals can't be cancelled.`,
+      });
+      return;
+    }
+    await client.query(
+      `UPDATE "Deal"
+         SET status='CANCELLED',
+             "cancelReason"=$2,
+             "cancelledByAdminId"=$3,
+             "cancelledByType"='ADMIN_CANCEL',
+             "cancelledAt"=NOW()
+       WHERE id=$1`,
+      [id, reason, adminId]
+    );
+    await client.query("COMMIT");
+    participants = { brandId: d.brandId, creatorId: d.creatorId };
+  } catch (e) {
+    await client.query("ROLLBACK");
+    client.release();
+    throw e;
+  }
+  client.release();
+
   await pool.query(
     `INSERT INTO "AdminActionLog" (id,"adminId",action,"entityType","entityId",reason,"createdAt")
      VALUES (gen_random_uuid(),$1,'CANCEL_DEAL','Deal',$2,$3,NOW())`,
     [adminId, id, reason]
   );
-  await createSystemMessage(id, `❌ Deal cancelled by admin. Reason: ${reason}`);
-  if (id) {
+  await createSystemMessage(id, `❌ Deal cancelled by Collabry. Reason: ${reason}`);
+
+  // Reopen campaign/barter slot (idempotent; no-op for non-campaign deals).
+  try {
     const { handleCampaignDealCancelled } = await import("./campaigns");
     await handleCampaignDealCancelled(id);
+  } catch { /* non-fatal */ }
+
+  // Notify BOTH parties: in-app + popup carry the reason; WhatsApp (fire-and-forget
+  // inside createNotification) sends recipient name only, no reason.
+  if (participants) {
+    await createNotification({
+      userId: participants.brandId, userType: "BRAND", type: "DEAL_CANCELLED_BY_ADMIN",
+      title: "Deal cancelled by Collabry",
+      body: `This deal has been cancelled by Collabry. Reason: ${reason}`,
+      relatedEntityType: "DEAL", relatedEntityId: id,
+    });
+    await createPopup({
+      userId: participants.brandId, userType: "BRAND", type: "DEAL_CANCELLED_BY_ADMIN",
+      title: "Deal Cancelled by Collabry",
+      body: `This deal has been cancelled by Collabry.\n\nReason: ${reason}`,
+      ctaText: "View Cancelled Deal", ctaPath: "/home-brand/deals?tab=cancelled",
+      isCelebration: false, relatedEntityId: id,
+    });
+    await createNotification({
+      userId: participants.creatorId, userType: "CREATOR", type: "DEAL_CANCELLED_BY_ADMIN",
+      title: "Deal cancelled by Collabry",
+      body: `This deal has been cancelled by Collabry. Reason: ${reason}`,
+      relatedEntityType: "DEAL", relatedEntityId: id,
+    });
+    await createPopup({
+      userId: participants.creatorId, userType: "CREATOR", type: "DEAL_CANCELLED_BY_ADMIN",
+      title: "Deal Cancelled by Collabry",
+      body: `This deal has been cancelled by Collabry.\n\nReason: ${reason}`,
+      ctaText: "View Cancelled Deal", ctaPath: "/home-creator/deals?tab=cancelled",
+      isCelebration: false, relatedEntityId: id,
+    });
   }
+
   res.json({ ok: true });
 });
 

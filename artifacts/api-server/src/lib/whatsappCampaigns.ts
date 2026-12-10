@@ -108,6 +108,9 @@ const SIMPLE: Record<string, WhatsAppCampaign> = {
   CAMPAIGN_LIVE: { campaign: "Campaign Status Active-Brand" },
   BARTER_LIVE: { campaign: "Barter Status Active-Brand" },
   BARTER_EXPIRED: { campaign: "Barter Status Expired-Brand" },
+  // Admin cancelled a deal (either party). Single param = recipient name only;
+  // the cancel reason is intentionally NOT sent over WhatsApp (utility template).
+  DEAL_CANCELLED_BY_ADMIN: { campaign: "deal_cancelled" },
 
   // ── Deal messages: {{2}} is the other party's name ─────────────────────
   PAYOUT_RELEASED: { campaign: "Payout Released-Creator", param2: COUNTERPARTY },

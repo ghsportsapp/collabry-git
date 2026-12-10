@@ -209,6 +209,22 @@ const STAGE_MAP: Record<string, { label: string; tone: Tone }> = {
 const isRefunded = (d: any) =>
   d.payoutStatus === "REFUNDED_TO_BRAND" || d.escrowStatus === "REFUNDED";
 
+// Admin "Cancel Deal": allowed only for pending + live statuses. Completed-tab
+// and already-terminal statuses are blocked (mirrors canCancelDeal on the API).
+const CANCEL_BLOCKED_STATUSES = [
+  "COMPLETED", "CONTENT_APPROVED", "DISPUTE_WINDOW_OPEN", "DISPUTED", // completed tab
+  "CANCELLED", "REJECTED", "EXPIRED",                                 // terminal
+];
+const canCancelDeal = (d: any) => !CANCEL_BLOCKED_STATUSES.includes(d.status);
+// Funds are in escrow (held, not yet refunded or released) — cancelling does NOT
+// return them; admin must use "Refund Brand" separately.
+const hasFundsInEscrow = (d: any) =>
+  d.source !== "BARTER" &&
+  d.payoutStatus !== "RELEASED" &&
+  d.payoutStatus !== "REFUNDED_TO_BRAND" &&
+  d.escrowStatus !== "REFUNDED" &&
+  d.status !== "PENDING_PAYMENT";
+
 /** Label for a bare status + source pair, with no deal row to inspect — used
  *  by the stage-change feed, which only records from/to status strings. Keeps
  *  the feed's wording identical to the cards', barter rule included. */
@@ -506,6 +522,12 @@ function AllDealsList() {
   const [refundLoading, setRefundLoading] = useState(false);
   const [refundMsg, setRefundMsg] = useState("");
 
+  // Cancel Deal modal (status-only cancel with required reason; no money moved)
+  const [cancelDeal, setCancelDeal] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState("");
+
   // Discount modal (super-admin only)
   const [discountDeal, setDiscountDeal] = useState<any | null>(null);
   const [discountPct, setDiscountPct] = useState("");
@@ -704,6 +726,29 @@ function AllDealsList() {
       setTimeout(() => { setRefundDeal(null); load(); }, 1400);
     } catch { setRefundMsg("Network error"); }
     finally { setRefundLoading(false); }
+  }
+
+  function openCancelModal(deal: any) {
+    setCancelDeal(deal);
+    setCancelReason("");
+    setCancelMsg("");
+  }
+
+  async function confirmCancel() {
+    if (!cancelDeal) return;
+    if (!cancelReason.trim()) { setCancelMsg("Reason is required"); return; }
+    setCancelLoading(true); setCancelMsg("");
+    try {
+      const r = await adminFetch(`${BASE_URL}/api/admin/deals/${cancelDeal.id}/cancel`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: cancelReason.trim() }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setCancelMsg(d.error ?? "Cancel failed"); return; }
+      setCancelMsg("✅ Deal cancelled");
+      setTimeout(() => { setCancelDeal(null); load(); }, 1400);
+    } catch { setCancelMsg("Network error"); }
+    finally { setCancelLoading(false); }
   }
 
   const canPay = (d: any) =>
@@ -955,6 +1000,64 @@ function AllDealsList() {
                 className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
                 style={{ background: "rgba(239,68,68,0.85)" }}>
                 {refundLoading ? "Processing…" : "↩ Confirm Refund"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Cancel Deal Modal (status-only cancel, with required reason) ── */}
+      {cancelDeal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4"
+          style={{ background: "rgba(0,0,0,0.82)" }}
+          onClick={e => { if (e.target === e.currentTarget) setCancelDeal(null); }}>
+          <div className="w-full max-w-md rounded-2xl p-6 space-y-5"
+            style={{ background: "#0F0F18", border: "1px solid rgba(239,68,68,0.45)", boxShadow: "0 24px 80px rgba(0,0,0,0.85)", fontFamily: POPPINS }}>
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-white font-bold text-base">Cancel Deal</h3>
+                <p className="text-white/70 text-[11px] mt-0.5">{cancelDeal.brandName} → {cancelDeal.creatorName}</p>
+              </div>
+              <button onClick={() => setCancelDeal(null)}><X className="w-5 h-5 text-white/70" /></button>
+            </div>
+
+            <p className="text-white/70 text-xs leading-relaxed">
+              This moves the deal to <span className="text-white font-semibold">Cancelled</span> for both the brand and the creator, and notifies them with your reason. This does <span className="text-white font-semibold">not</span> move any money.
+            </p>
+
+            {hasFundsInEscrow(cancelDeal) && (
+              <div className="rounded-xl p-3.5 flex gap-2.5"
+                style={{ background: "rgba(239,68,68,0.10)", border: "1px solid rgba(239,68,68,0.35)" }}>
+                <span className="text-base leading-none">⚠️</span>
+                <p className="text-[12px] leading-relaxed" style={{ color: "#fca5a5" }}>
+                  This deal has funds in escrow — cancelling does <span className="font-bold">NOT</span> refund.
+                  Use <span className="font-bold">"Refund Brand"</span> separately to return the money.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-white/80 text-xs font-semibold uppercase tracking-wider">
+                Reason <span className="text-red-400">(required)</span>
+              </label>
+              <textarea value={cancelReason} onChange={e => setCancelReason(e.target.value)}
+                placeholder="e.g. Brand requested cancellation — shown to both parties…" rows={3}
+                className="w-full px-3 py-2.5 rounded-lg text-white text-sm outline-none resize-none"
+                style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)" }} />
+            </div>
+
+            {cancelMsg && <p className={`text-sm text-center ${cancelMsg.startsWith("✅") ? "text-green-400" : "text-red-400"}`}>{cancelMsg}</p>}
+
+            <div className="flex gap-3">
+              <button onClick={() => setCancelDeal(null)}
+                className="flex-1 py-2.5 rounded-full text-white/90 text-sm font-semibold"
+                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}>
+                Back
+              </button>
+              <button disabled={cancelLoading || !cancelReason.trim()} onClick={confirmCancel}
+                className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
+                style={{ background: "rgba(239,68,68,0.85)" }}>
+                {cancelLoading ? "Cancelling…" : "✕ Cancel Deal"}
               </button>
             </div>
           </div>
@@ -1417,6 +1520,14 @@ function AllDealsList() {
                       className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white"
                       style={{ background: "rgba(239,68,68,0.70)", border: "1px solid rgba(239,68,68,0.30)" }}>
                       ↩ Refund Brand
+                    </button>
+                  )}
+
+                  {canCancelDeal(d) && (
+                    <button onClick={() => openCancelModal(d)}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold"
+                      style={{ background: "transparent", color: "#f87171", border: "1px solid rgba(239,68,68,0.55)" }}>
+                      ✕ Cancel Deal
                     </button>
                   )}
 

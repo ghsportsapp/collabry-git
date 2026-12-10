@@ -41,6 +41,10 @@ async function initDealColumns() {
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "refundAmount" DECIMAL(12,2)`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "refundReason" TEXT`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "refundedAt" TIMESTAMPTZ`);
+  // Admin "cancel any deal" (migration 022). Free-text reason + which admin
+  // cancelled; status-only cancel (no money movement — refunds stay separate).
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "cancelReason" TEXT`);
+  await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "cancelledByAdminId" UUID`);
   await pool.query(`ALTER TABLE "Deal" ADD COLUMN IF NOT EXISTS "gstRateLocked" DECIMAL(5,2)`);
   // Deal Results → WhatsApp (migration 017). Admin-entered verified views +
   // amount spent, and the once-only send marker for the 7-day brand message.
