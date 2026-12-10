@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { logger } from "../logger";
 import { sendPaymentReminder, stampPaymentReminderSilently } from "../paymentReminders";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 // Brand payment-window reminders — hourly sweep handling BOTH nudges:
 //   • day3 — 3 days into the window (paymentReminder3SentAt IS NULL)
@@ -34,7 +35,7 @@ export async function runPaymentReminders(): Promise<void> {
   if (hour < SEND_FROM_HOUR || hour >= SEND_UNTIL_HOUR) return;
 
   try {
-    const candidates = await pool.query<{ id: string; created: string; m3: string | null; m5: string | null }>(
+    const candidates = await withDbRetry(() => pool.query<{ id: string; created: string; m3: string | null; m5: string | null }>(
       `SELECT id,
               "createdAt"             AS created,
               "paymentReminder3SentAt" AS m3,
@@ -46,7 +47,7 @@ export async function runPaymentReminders(): Promise<void> {
           AND NOW() < "paymentDeadlineAt"
           AND ( ("paymentReminder3SentAt" IS NULL AND "createdAt" + INTERVAL '3 days' <= NOW())
              OR ("paymentReminder5SentAt" IS NULL AND "createdAt" + INTERVAL '5 days' <= NOW()) )`,
-    );
+    ));
     if (candidates.rows.length === 0) return;
 
     const now = Date.now();
@@ -72,7 +73,7 @@ export async function runPaymentReminders(): Promise<void> {
 }
 
 export function startPaymentRemindersJob(): void {
-  setInterval(runPaymentReminders, INTERVAL_MS);
+  setInterval(() => safeTick("paymentReminders", runPaymentReminders), INTERVAL_MS);
   runPaymentReminders().catch((e) =>
     logger.error({ err: e }, "Initial payment-reminder sweep failed"),
   );

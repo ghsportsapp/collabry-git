@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { createPopup } from "../popups";
 import { logger } from "../logger";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 const ACTIVE_STATUSES = [
   "IN_ESCROW", "REVISION_REQUESTED", "CONCEPT_SUBMITTED", "CONCEPT_APPROVED",
@@ -12,14 +13,14 @@ const ACTIVE_STATUSES = [
 
 export async function runDealExpiry(): Promise<void> {
   try {
-    const expired = await pool.query(
+    const expired = await withDbRetry(() => pool.query(
       `SELECT d.id, d."creatorId", d."brandId"
        FROM "Deal" d
        WHERE d."deadlineAt" IS NOT NULL
          AND d."deadlineAt" < NOW()
          AND d.status = ANY($1::text[])`,
       [ACTIVE_STATUSES]
-    );
+    ));
     if (expired.rows.length === 0) return;
     logger.info({ count: expired.rows.length }, "Deal expiry: expiring deals");
     for (const deal of expired.rows) {
@@ -76,6 +77,6 @@ export async function runDealExpiry(): Promise<void> {
 }
 
 export function startDealExpiryJob(): void {
-  setInterval(runDealExpiry, 60 * 1000);
+  setInterval(() => safeTick("dealExpiry", runDealExpiry), 60 * 1000);
   runDealExpiry().catch(e => logger.error({ err: e }, "Initial deal expiry sweep failed"));
 }

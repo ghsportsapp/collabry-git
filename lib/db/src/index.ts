@@ -28,10 +28,30 @@ function buildPoolConfig(url: string): pg.PoolConfig {
   return {
     connectionString: u.toString(),
     ...(wantsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    // Resilience against managed-DB restarts (57P03 / dropped sockets):
+    // bound how long we wait for a connection, reap idle clients so stale
+    // sockets aren't reused mid-restart, and keep TCP alive to detect drops.
+    max: Number(process.env.PG_POOL_MAX ?? 10),
+    connectionTimeoutMillis: Number(process.env.PG_CONNECTION_TIMEOUT_MS ?? 10_000),
+    idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS ?? 30_000),
+    keepAlive: true,
   };
 }
 
 export const pool = new Pool(buildPoolConfig(process.env.DATABASE_URL));
+
+// CRITICAL: a pg Pool is an EventEmitter. When the managed DB restarts, idle
+// clients emit 'error'. With NO listener, Node rethrows it as an
+// uncaughtException and the whole process dies (the root cause of the restart
+// loop). This listener logs and swallows it — the dead client is removed from
+// the pool automatically and the next query opens a fresh connection.
+pool.on("error", (err) => {
+  // Avoid importing the app logger here (keeps @workspace/db dependency-free);
+  // the consumer app's process-level handlers also log. console.error is enough
+  // to surface it and, crucially, to satisfy the EventEmitter 'error' listener.
+  console.error("[db] idle pg client error (swallowed, pool will recover):", err);
+});
+
 export const db = drizzle(pool, { schema });
 
 export * from "./schema";

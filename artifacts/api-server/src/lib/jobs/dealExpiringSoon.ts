@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { createNotification } from "../notifications";
 import { logger } from "../logger";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 // Creator reminder two days before the deal deadline (AiSensy
 // "2_days_left_in_deal_creator"). Same active statuses dealExpiry.ts expires,
@@ -18,7 +19,7 @@ const ACTIVE_STATUSES = [
 
 export async function runDealExpiringSoon(): Promise<void> {
   try {
-    const due = await pool.query(
+    const due = await withDbRetry(() => pool.query(
       `SELECT d.id, d."creatorId"
          FROM "Deal" d
         WHERE d."deadlineAt" IS NOT NULL
@@ -31,7 +32,7 @@ export async function runDealExpiringSoon(): Promise<void> {
              WHERE n."userId" = d."creatorId" AND n.type = $2 AND n."relatedEntityId" = d.id
           )`,
       [ACTIVE_STATUSES, TYPE]
-    );
+    ));
     for (const deal of due.rows) {
       await createNotification({
         userId: deal.creatorId as string, userType: "CREATOR", type: TYPE,
@@ -47,6 +48,6 @@ export async function runDealExpiringSoon(): Promise<void> {
 }
 
 export function startDealExpiringSoonJob(): void {
-  setInterval(runDealExpiringSoon, 10 * 60 * 1000);
+  setInterval(() => safeTick("dealExpiringSoon", runDealExpiringSoon), 10 * 60 * 1000);
   runDealExpiringSoon().catch(e => logger.error({ err: e }, "Initial deal expiring-soon sweep failed"));
 }

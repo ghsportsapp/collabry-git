@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { logger } from "../logger";
 import { sendWhiteGloveMessage } from "../whiteGloveReminder";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 // White Glove expiry reminders — hourly sweep handling BOTH automations:
 //   A) reminder — 3 days before expiry  (reminderSentAt      IS NULL, in [exp-3d, exp))
@@ -30,7 +31,7 @@ export async function runWhiteGloveExpiryReminder(): Promise<void> {
 
   try {
     // Automation A: each brand's current term, 3 days before expiry, not reminded.
-    const reminders = await pool.query(
+    const reminders = await withDbRetry(() => pool.query(
       `SELECT t.id FROM (
          SELECT DISTINCT ON (p."brandId")
                 p.id,
@@ -43,7 +44,7 @@ export async function runWhiteGloveExpiryReminder(): Promise<void> {
        WHERE t.marker IS NULL
          AND NOW() >= t.expires - INTERVAL '3 days'
          AND NOW() <  t.expires`,
-    );
+    ));
     for (const row of reminders.rows) {
       await sendWhiteGloveMessage(row.id as string, "reminder").catch((err) =>
         logger.error({ err, purchaseId: row.id }, "White Glove reminder sweep failed"),
@@ -52,7 +53,7 @@ export async function runWhiteGloveExpiryReminder(): Promise<void> {
 
     // Automation B: each brand's current term, on/after expiry (within 2 days),
     // not yet nudged.
-    const expired = await pool.query(
+    const expired = await withDbRetry(() => pool.query(
       `SELECT t.id FROM (
          SELECT DISTINCT ON (p."brandId")
                 p.id,
@@ -65,7 +66,7 @@ export async function runWhiteGloveExpiryReminder(): Promise<void> {
        WHERE t.marker IS NULL
          AND NOW() >= t.expires
          AND NOW() <  t.expires + INTERVAL '2 days'`,
-    );
+    ));
     for (const row of expired.rows) {
       await sendWhiteGloveMessage(row.id as string, "expired").catch((err) =>
         logger.error({ err, purchaseId: row.id }, "White Glove expired-notice sweep failed"),
@@ -77,7 +78,7 @@ export async function runWhiteGloveExpiryReminder(): Promise<void> {
 }
 
 export function startWhiteGloveExpiryReminderJob(): void {
-  setInterval(runWhiteGloveExpiryReminder, INTERVAL_MS);
+  setInterval(() => safeTick("whiteGloveExpiryReminder", runWhiteGloveExpiryReminder), INTERVAL_MS);
   runWhiteGloveExpiryReminder().catch((e) =>
     logger.error({ err: e }, "Initial White Glove expiry-reminder sweep failed"),
   );

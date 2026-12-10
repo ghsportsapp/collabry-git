@@ -85,9 +85,45 @@ export async function sendBrevoTemplateEmail(input: BrevoTemplateEmail): Promise
   if (Object.keys(params).length) body["params"] = params;
   if (input.subject) body["subject"] = input.subject;
 
-  const res = await brevoFetch("/smtp/email", body);
-  if (!res.ok) {
+  // Retry only transient failures: network errors, 429 (rate limit) and 5xx.
+  // 4xx (400 bad params, 401 IP-not-allowlisted) are permanent — retrying them
+  // wastes calls and can't succeed; surface immediately so the caller logs it.
+  const MAX_ATTEMPTS = 3;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    let res: Response;
+    try {
+      res = await brevoFetch("/smtp/email", body);
+    } catch (err) {
+      // Network-level failure (DNS, socket, timeout) — transient, retry.
+      lastErr = err;
+      if (attempt === MAX_ATTEMPTS) {
+        throw new Error(`Brevo send network error template ${input.templateId} after ${attempt} attempts: ${String(err)}`);
+      }
+      await sleep(backoffMs(attempt, undefined));
+      continue;
+    }
+    if (res.ok) return;
+
     const txt = await res.text().catch(() => "");
-    throw new Error(`Brevo send failed (${res.status}) template ${input.templateId}: ${txt}`);
+    const transient = res.status === 429 || res.status >= 500;
+    if (!transient || attempt === MAX_ATTEMPTS) {
+      throw new Error(`Brevo send failed (${res.status}) template ${input.templateId} after ${attempt} attempt(s): ${txt}`);
+    }
+    // Honour Retry-After on 429 when present.
+    const retryAfter = Number(res.headers.get("retry-after"));
+    lastErr = new Error(`Brevo ${res.status}: ${txt}`);
+    await sleep(backoffMs(attempt, Number.isFinite(retryAfter) ? retryAfter : undefined));
   }
+  // Unreachable (loop either returns or throws), but satisfies control flow.
+  throw lastErr instanceof Error ? lastErr : new Error("Brevo send failed");
+}
+
+function backoffMs(attempt: number, retryAfterSec: number | undefined): number {
+  if (retryAfterSec && retryAfterSec > 0) return Math.min(retryAfterSec * 1000, 10_000);
+  return 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 100);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }

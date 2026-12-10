@@ -21,6 +21,17 @@ import { ensureAdvertisePurchaseTable } from "./routes/advertisePurchase";
 import { ensureLeadTable } from "./routes/leads";
 import { isWhatsAppEnabled } from "./lib/aisensy";
 
+// Last-resort safety nets: a stray rejection or thrown error from a background
+// job, an SSE callback, or a dropped DB socket must never take the whole
+// process down (that is what caused the DB-restart crash loop). Log and keep
+// running — crashing here only amplifies the backlog-flush on restart.
+process.on("unhandledRejection", (reason) => {
+  logger.error({ err: reason }, "Unhandled promise rejection (kept alive)");
+});
+process.on("uncaughtException", (err) => {
+  logger.error({ err }, "Uncaught exception (kept alive)");
+});
+
 const rawPort = process.env["PORT"];
 
 if (!rawPort) {

@@ -6,6 +6,7 @@ import {
   ensureSubmissionAndInactivitySchema,
   markLatestSubmissionOutcome,
 } from "../dealSubmissions";
+import { safeTick } from "../jobRunner";
 
 const AUTO_APPROVE_HOURS = 48;
 
@@ -579,6 +580,6 @@ export async function runDealPipelineJob(): Promise<void> {
 export async function startDealPipelineJob(): Promise<void> {
   await ensureChatDeletedAtColumn().catch(e => console.error("ensureChatDeletedAtColumn error", e));
   await ensureSubmissionAndInactivitySchema().catch(e => console.error("ensureSubmissionAndInactivitySchema error", e));
-  setInterval(runDealPipelineJob, 5 * 60 * 1000);
+  setInterval(() => safeTick("dealPipeline", runDealPipelineJob), 5 * 60 * 1000);
   runDealPipelineJob().catch(console.error);
 }

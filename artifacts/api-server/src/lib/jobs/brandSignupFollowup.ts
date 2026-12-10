@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import { createNotification } from "../notifications";
 import { logger } from "../logger";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 // Brand follow-up two days after signup (AiSensy "2automationfollowupbrand").
 // Per Navneet it exists to nudge INACTIVE brands, and the signal is "no campaign
@@ -15,7 +16,7 @@ const TYPE = "BRAND_SIGNUP_FOLLOWUP";
 
 export async function runBrandSignupFollowup(): Promise<void> {
   try {
-    const due = await pool.query(
+    const due = await withDbRetry(() => pool.query(
       `SELECT b.id
          FROM "Brand" b
         WHERE b."createdAt" <= NOW() - INTERVAL '2 days'
@@ -28,7 +29,7 @@ export async function runBrandSignupFollowup(): Promise<void> {
             SELECT 1 FROM "Notification" n WHERE n."userId" = b.id AND n.type = $1
           )`,
       [TYPE]
-    );
+    ));
     for (const row of due.rows) {
       await createNotification({
         userId: row.id as string, userType: "BRAND", type: TYPE,
@@ -43,6 +44,6 @@ export async function runBrandSignupFollowup(): Promise<void> {
 }
 
 export function startBrandSignupFollowupJob(): void {
-  setInterval(runBrandSignupFollowup, 10 * 60 * 1000);
+  setInterval(() => safeTick("brandSignupFollowup", runBrandSignupFollowup), 10 * 60 * 1000);
   runBrandSignupFollowup().catch(e => logger.error({ err: e }, "Initial brand signup follow-up sweep failed"));
 }

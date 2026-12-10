@@ -1,4 +1,5 @@
 import { pool } from "@workspace/db";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 async function notify(userId: string, userType: string, title: string, body: string, type = "INFO") {
   await pool.query(
@@ -86,14 +87,14 @@ export async function runSelectionExpiry(): Promise<void> {
     const hours = await getConfirmHours();
 
     // Paid campaign selections past the confirmation window
-    const paid = await pool.query(
+    const paid = await withDbRetry(() => pool.query(
       `SELECT ca.id, ca."campaignId", ca."creatorId", c."brandId", c.name as "campName",
               cr."instagramHandle", cr."fullName"
        FROM "CampaignApplication" ca
        JOIN "Campaign" c ON c.id=ca."campaignId"
        JOIN "Creator" cr ON cr.id=ca."creatorId"
        WHERE ca.status='SELECTED' AND ca."confirmationDeadline" < NOW()`
-    );
+    ));
     for (const row of paid.rows) {
       const freed = await expirePaidSelection(row.id as string, row.campaignId as string);
       if (!freed) continue;
@@ -105,14 +106,14 @@ export async function runSelectionExpiry(): Promise<void> {
     }
 
     // Barter selections past the confirmation window
-    const barter = await pool.query(
+    const barter = await withDbRetry(() => pool.query(
       `SELECT ba.id, ba."barterId", ba."creatorId", bc."brandId", bc.name as "campName",
               cr."instagramHandle", cr."fullName"
        FROM "BarterApplication" ba
        JOIN "BarterCampaign" bc ON bc.id=ba."barterId"
        JOIN "Creator" cr ON cr.id=ba."creatorId"
        WHERE ba.status='SELECTED' AND ba."confirmationDeadline" < NOW()`
-    );
+    ));
     for (const row of barter.rows) {
       const freed = await expireBarterSelection(row.id as string, row.barterId as string);
       if (!freed) continue;
@@ -129,6 +130,6 @@ export async function runSelectionExpiry(): Promise<void> {
 
 export function startSelectionExpiryJob(): void {
   // Every 15 minutes
-  setInterval(runSelectionExpiry, 15 * 60 * 1000);
+  setInterval(() => safeTick("selectionExpiry", runSelectionExpiry), 15 * 60 * 1000);
   runSelectionExpiry().catch(console.error);
 }

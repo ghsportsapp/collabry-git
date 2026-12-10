@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { logger } from "../logger";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 async function notify(userId: string, userType: string, title: string, body: string, type = "INFO") {
   await pool.query(
@@ -23,12 +24,12 @@ async function notify(userId: string, userType: string, title: string, body: str
 //   • BARTER never enters PENDING_PAYMENT, and is excluded defensively.
 export async function runCampaignPaymentTimeout(): Promise<void> {
   try {
-    const stale = await pool.query<{ id: string; creatorId: string; brandId: string; campaignId: string | null; source: string }>(
+    const stale = await withDbRetry(() => pool.query<{ id: string; creatorId: string; brandId: string; campaignId: string | null; source: string }>(
       `SELECT id, "creatorId", "brandId", "campaignId", source
        FROM "Deal"
        WHERE source <> 'BARTER' AND status='PENDING_PAYMENT'
          AND "paymentDeadlineAt" IS NOT NULL AND "paymentDeadlineAt" < NOW()`
-    );
+    ));
     if (stale.rows.length === 0) return;
     logger.info({ count: stale.rows.length }, "Payment timeout: expiring unpaid deals");
     const { handleCampaignDealCancelled } = await import("../../routes/campaigns");
@@ -62,6 +63,6 @@ export async function runCampaignPaymentTimeout(): Promise<void> {
 
 export function startCampaignPaymentTimeoutJob(): void {
   // Every 5 minutes
-  setInterval(runCampaignPaymentTimeout, 5 * 60 * 1000);
+  setInterval(() => safeTick("campaignPaymentTimeout", runCampaignPaymentTimeout), 5 * 60 * 1000);
   runCampaignPaymentTimeout().catch(e => logger.error({ err: e }, "Initial campaign payment timeout sweep failed"));
 }

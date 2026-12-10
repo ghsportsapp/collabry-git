@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 import { logger } from "../logger";
 import { createNotification } from "../notifications";
 import { createSystemMessage } from "../dealChat";
+import { safeTick } from "../jobRunner";
 
 async function runDeliveryWarnings(): Promise<void> {
   const r = await pool.query(`
@@ -258,7 +259,5 @@ export function startShippingCron(): void {
   const INTERVAL_MS = 60 * 60 * 1000;
   logger.info("Shipping cron job started (interval: 1 hour)");
   runShippingJobs().catch(err => logger.error({ err }, "Initial shipping cron run failed"));
-  setInterval(() => {
-    runShippingJobs().catch(err => logger.error({ err }, "Shipping cron job error"));
-  }, INTERVAL_MS);
+  setInterval(() => safeTick("shippingCron", runShippingJobs), INTERVAL_MS);
 }

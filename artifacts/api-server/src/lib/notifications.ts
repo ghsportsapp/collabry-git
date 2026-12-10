@@ -217,6 +217,10 @@ async function dispatchEmail(n: CreateNotifInput, tpl: ResolvedTemplate | null):
   const name = (result.rows[0]?.name as string | null | undefined) ?? undefined;
   const firstName = name ? name.trim().split(/\s+/)[0] : undefined;
 
+  // Tracks whether a Brevo template send was actually attempted and failed (vs.
+  // skipped for missing params, which legitimately leaves the email in-app).
+  let brevoAttemptFailed = false;
+
   // 1) Preferred path: a mapped Brevo template with all required params present.
   if (tpl) {
     // Effective params: deal-derived auto-fill underneath, explicit on top.
@@ -248,10 +252,11 @@ async function dispatchEmail(n: CreateNotifInput, tpl: ResolvedTemplate | null):
         logger.info({ userId: n.userId, type: n.type, templateId }, "Notification email sent (template)");
         return;
       } catch (err) {
-        // Brevo send failed (401 unauthorised, IP not allowlisted, template
-        // disabled in dashboard, etc). Fall through to the legacy SMTP path
-        // below so users on the pre-migration email allowlist still get an
-        // email instead of silently getting nothing.
+        // Brevo send failed after its own retries (401 unauthorised, IP not
+        // allowlisted, template disabled, exhausted transient retries). Fall
+        // through to the legacy SMTP path below so users on the pre-migration
+        // email allowlist still get an email instead of silently getting nothing.
+        brevoAttemptFailed = true;
         logger.warn(
           { err, userId: n.userId, type: n.type, templateId },
           "Brevo template send failed — trying legacy SMTP fallback if eligible"
@@ -266,9 +271,26 @@ async function dispatchEmail(n: CreateNotifInput, tpl: ResolvedTemplate | null):
   //    emails (generic branded email over SMTP) to the real recipient, so no
   //    customer loses a notification email while template wiring is completed.
   if (shouldEmailNotification(n.type)) {
-    const rendered = renderNotificationEmail({ title: n.title, body: n.body });
-    await sendEmail({ to: email, ...rendered });
-    logger.info({ userId: n.userId, type: n.type }, "Notification email sent (legacy fallback)");
+    try {
+      const rendered = renderNotificationEmail({ title: n.title, body: n.body });
+      await sendEmail({ to: email, ...rendered });
+      logger.info({ userId: n.userId, type: n.type }, "Notification email sent (legacy fallback)");
+    } catch (err) {
+      // Final failure: both the template path (if any) and the legacy SMTP path
+      // failed. Log loudly so the email is not silently lost.
+      logger.error(
+        { err, userId: n.userId, type: n.type, templateId: tpl?.templateId ?? null },
+        "Notification email FAILED — not delivered (template + legacy fallback both failed)"
+      );
+    }
+  } else if (brevoAttemptFailed) {
+    // A template was attempted and failed, and this type is not eligible for
+    // the legacy fallback → the email is lost. Surface it (don't fire for
+    // templates merely skipped for missing params — those stay in-app by design).
+    logger.error(
+      { userId: n.userId, type: n.type, templateId: tpl?.templateId ?? null },
+      "Notification email FAILED — not delivered (Brevo send failed, no legacy fallback for this type)"
+    );
   }
 }
 

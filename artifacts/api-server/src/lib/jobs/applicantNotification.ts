@@ -1,11 +1,12 @@
 import { pool } from "@workspace/db";
 import { createPopup } from "../popups";
 import { createNotification } from "../notifications";
+import { safeTick, withDbRetry } from "../jobRunner";
 
 export async function runApplicantNotification(): Promise<void> {
   try {
     // Paid campaigns: LIVE 3+ days ago, popup not yet sent
-    const paid = await pool.query(`
+    const paid = await withDbRetry(() => pool.query(`
       SELECT c.id, c.name, c."brandId",
         COUNT(ca.id)::int AS applicant_count
       FROM "Campaign" c
@@ -21,7 +22,7 @@ export async function runApplicantNotification(): Promise<void> {
         )
       GROUP BY c.id, c.name, c."brandId"
       HAVING COUNT(ca.id) > 0
-    `);
+    `));
 
     for (const row of paid.rows) {
       const count: number = row.applicant_count;
@@ -52,7 +53,7 @@ export async function runApplicantNotification(): Promise<void> {
     }
 
     // Barter campaigns: same logic
-    const barters = await pool.query(`
+    const barters = await withDbRetry(() => pool.query(`
       SELECT b.id, b.name, b."brandId",
         COUNT(ba.id)::int AS applicant_count
       FROM "BarterCampaign" b
@@ -68,7 +69,7 @@ export async function runApplicantNotification(): Promise<void> {
         )
       GROUP BY b.id, b.name, b."brandId"
       HAVING COUNT(ba.id) > 0
-    `);
+    `));
 
     for (const row of barters.rows) {
       const count: number = row.applicant_count;
@@ -104,6 +105,6 @@ export async function runApplicantNotification(): Promise<void> {
 
 export function startApplicantNotificationJob(): void {
   // Run every 12 hours
-  setInterval(runApplicantNotification, 12 * 60 * 60 * 1000);
+  setInterval(() => safeTick("applicantNotification", runApplicantNotification), 12 * 60 * 60 * 1000);
   runApplicantNotification().catch(console.error);
 }
