@@ -29,6 +29,16 @@ export async function runDealExpiry(): Promise<void> {
           [deal.id, ACTIVE_STATUSES]
         );
         if (!updated.rows[0]) continue;
+        // Reopen the campaign/barter slot (decrement slotsFilled, HIDDEN→LIVE,
+        // refund the CampaignSlot ledger). No-op for direct deals. Placed strictly
+        // after the atomic status gate above so it runs exactly once per deal —
+        // handleCampaignDealCancelled is not internally idempotent.
+        try {
+          const { handleCampaignDealCancelled } = await import("../../routes/campaigns");
+          await handleCampaignDealCancelled(deal.id);
+        } catch (e) {
+          logger.error({ err: e, dealId: deal.id }, "Deal expiry: slot reopen failed");
+        }
         const EXPIRED_BODY = "This deal expired because the timeline ended before completion. Contact Collabry support in case of disputes.";
         await pool.query(
           `INSERT INTO "Notification" (id,"userId","userType",type,title,body,"isRead","createdAt","expiresAt")
