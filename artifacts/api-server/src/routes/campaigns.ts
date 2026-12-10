@@ -4,6 +4,8 @@ import { pool } from "@workspace/db";
 import { requireBrand } from "../middleware/requireBrand";
 import { buildCreatorFilters } from "../lib/creatorFilters";
 import { isActiveWhiteGloveMember } from "./whiteGlove";
+import { csvCell, priceRange } from "../lib/csv";
+import { requireAdminSecret } from "../middleware/requireAdminSecret";
 
 /** Applicant lists page at 50, like the rest of the brand surfaces. */
 const APPLICANTS_PAGE_SIZE = 50;
@@ -1919,10 +1921,17 @@ router.post("/admin/campaigns/:id/edit", async (req: Request, res: Response): Pr
 async function adminApplicantList(
   req: Request, table: "CampaignApplication" | "BarterApplication", fk: "campaignId" | "barterId", id: string,
 ): Promise<unknown> {
-  const selected = String(req.query["status"] ?? "ALL") === "SELECTED";
-  const statusSql = selected ? ` AND a.status IN ('SELECTED','CONFIRMED')` : "";
+  const statusParam = String(req.query["status"] ?? "ALL");
+  const statusSql = statusParam === "SELECTED" ? ` AND a.status IN ('SELECTED','CONFIRMED')`
+    : statusParam === "SHORTLISTED" ? ` AND a.status = 'SHORTLISTED'`
+    : "";
   const { page, limit, offset, wantsPaging } = readPaging(req);
   const { conditions, params: fp } = await buildCreatorFilters(req.query as any, "cr", 1);
+  // Admin may always search by @handle (no White Glove gate — admin sees
+  // everything). Injected after the creator filters so its positional index
+  // sits past them.
+  const unameSearch = typeof req.query["username"] === "string" ? (req.query["username"] as string).trim() : "";
+  if (unameSearch) { conditions.push(`cr."instagramHandle" ILIKE '%'||$${1 + fp.length + 1}||'%'`); fp.push(unameSearch); }
   const filterSql = conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
   const apps = await pool.query(
     `SELECT a.id, a.status, a."appliedAt", a."creatorId",
@@ -1952,13 +1961,95 @@ async function adminApplicantList(
 
 async function adminApplicantCounts(
   table: "CampaignApplication" | "BarterApplication", fk: "campaignId" | "barterId", id: string,
-): Promise<{ applied: number; selected: number }> {
-  const [applied, selected] = await Promise.all([
+): Promise<{ applied: number; shortlisted: number; selected: number }> {
+  const [applied, shortlisted, selected] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int as c FROM "${table}" WHERE "${fk}"=$1`, [id]),
+    pool.query(`SELECT COUNT(*)::int as c FROM "${table}" WHERE "${fk}"=$1 AND status = 'SHORTLISTED'`, [id]),
     pool.query(`SELECT COUNT(*)::int as c FROM "${table}" WHERE "${fk}"=$1 AND status IN ('SELECTED','CONFIRMED')`, [id]),
   ]);
-  return { applied: applied.rows[0].c, selected: selected.rows[0].c };
+  return { applied: applied.rows[0].c, shortlisted: shortlisted.rows[0].c, selected: selected.rows[0].c };
 }
+
+/* ── Admin: export one slab's applicants as CSV (read-only) ─────────────────
+   Unpaginated: emits EVERY row of the chosen status slab (not just the page
+   the admin is looking at), honouring the same creator filters + @handle search
+   as the list so the file matches the screen. Columns mirror the creator-list
+   export (adminCreators.ts) + Status + Applied On. Gated by requireAdminSecret
+   because, like that export, it returns phone + email in bulk. */
+const APPLICANT_EXPORT_COLUMNS = [
+  "Name", "Instagram Username", "Followers", "Mobile", "Email",
+  "Reel Price", "Story Price", "Post Price", "State", "City", "Languages", "Categories", "Gender",
+  "Status", "Applied On",
+];
+
+function istDate(value: unknown): string {
+  // D/M/YYYY in IST — same format as the creator/brand exports.
+  const ist = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(value as any));
+  const [y, m, d] = ist.split("-");
+  return `${parseInt(d!)}/${parseInt(m!)}/${y}`;
+}
+
+async function adminApplicantExport(
+  req: Request, res: Response,
+  table: "CampaignApplication" | "BarterApplication", fk: "campaignId" | "barterId", id: string,
+  label: "campaign" | "barter",
+): Promise<void> {
+  const statusParam = String(req.query["status"] ?? "ALL");
+  const statusSql = statusParam === "SELECTED" ? ` AND a.status IN ('SELECTED','CONFIRMED')`
+    : statusParam === "SHORTLISTED" ? ` AND a.status = 'SHORTLISTED'`
+    : "";
+  const { conditions, params: fp } = await buildCreatorFilters(req.query as any, "cr", 1);
+  const unameSearch = typeof req.query["username"] === "string" ? (req.query["username"] as string).trim() : "";
+  if (unameSearch) { conditions.push(`cr."instagramHandle" ILIKE '%'||$${1 + fp.length + 1}||'%'`); fp.push(unameSearch); }
+  const filterSql = conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
+
+  const result = await pool.query(
+    `SELECT cr."fullName", cr."instagramHandle", cr."followerCount", cr.phone, cr.email,
+            cr."reelPriceMin", cr."reelPriceMax", cr."storyPriceMin", cr."storyPriceMax",
+            cr."postPriceMin", cr."postPriceMax", cr.state, cr."city", cr."languages",
+            (SELECT string_agg(cat.name, ', ' ORDER BY cc."displayOrder")
+               FROM "CreatorCategory" cc JOIN "Category" cat ON cat.id = cc."categoryId"
+              WHERE cc."creatorId" = cr.id) AS categories,
+            cr.gender, a.status, a."appliedAt"
+     FROM "${table}" a
+     JOIN "Creator" cr ON cr.id = a."creatorId"
+     WHERE a."${fk}"=$1${statusSql}${filterSql}
+     ORDER BY a."appliedAt" DESC`,
+    [id, ...fp],
+  );
+
+  const lines = [
+    APPLICANT_EXPORT_COLUMNS.map(csvCell).join(","),
+    ...result.rows.map((r: any) => [
+      r.fullName, r.instagramHandle, r.followerCount, r.phone, r.email,
+      priceRange(r.reelPriceMin, r.reelPriceMax),
+      priceRange(r.storyPriceMin, r.storyPriceMax),
+      priceRange(r.postPriceMin, r.postPriceMax),
+      r.state, r.city,
+      Array.isArray(r.languages) ? r.languages.join(", ") : (r.languages ?? null),
+      r.categories, r.gender, r.status, istDate(r.appliedAt),
+    ].map(csvCell).join(",")),
+  ];
+  // CRLF per RFC 4180, BOM so Excel reads UTF-8 as UTF-8.
+  const csv = `﻿${lines.join("\r\n")}\r\n`;
+  const slab = (statusParam === "SELECTED" || statusParam === "SHORTLISTED") ? statusParam.toLowerCase() : "all";
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="collabry_${label}_${slab}_applicants_${today}.csv"`);
+  res.send(csv);
+}
+
+router.get("/admin/campaigns/:id/applications/export", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
+  const camp = await pool.query(`SELECT id FROM "Campaign" WHERE id=$1`, [req.params["id"]]);
+  if (!camp.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
+  await adminApplicantExport(req, res, "CampaignApplication", "campaignId", String(req.params["id"]), "campaign");
+});
+router.get("/admin/barter/:id/applications/export", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
+  const b = await pool.query(`SELECT id FROM "BarterCampaign" WHERE id=$1`, [req.params["id"]]);
+  if (!b.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
+  await adminApplicantExport(req, res, "BarterApplication", "barterId", String(req.params["id"]), "barter");
+});
 
 router.get("/admin/campaigns/:id/applications", async (req: Request, res: Response): Promise<void> => {
   const camp = await pool.query(`SELECT id FROM "Campaign" WHERE id=$1`, [req.params["id"]]);
