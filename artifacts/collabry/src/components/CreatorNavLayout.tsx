@@ -8,6 +8,7 @@ import { pushCreatorToast, CreatorToastHost } from "@/components/CreatorToast";
 import { usePopupQueue } from "@/hooks/usePopupQueue";
 import GlobalPopup from "@/components/GlobalPopup";
 import KycPopup from "@/components/KycPopup";
+import { dispatchDealFocus } from "@/lib/dealFocus";
 import CityPromptPopup from "@/components/CityPromptPopup";
 import LockedFeatureModal from "@/components/LockedFeatureModal";
 
@@ -86,17 +87,19 @@ function getCreatorNotifUrl(n: any): string | null {
 
   if (["DEAL_LIVE","PRODUCT_SHIPPED","PRODUCT_RESHIPPED","PRODUCT_RECEIVED",
        "DEAL_CONCEPT_REVISION_REQUESTED","DEAL_CONTENT_REVISION_REQUESTED",
+       "DEAL_CONCEPT_APPROVED","DEAL_CONTENT_APPROVED","DEAL_FINAL_POST_CONFIRMED",
        "DELIVERY_WARNING","MAKE_IT_REQUEST","AWB_CONFIRMED","AWB_UPDATED",
        "DELIVERY_EXTENDED","DEAL_OVERDUE_CREATOR","DEAL_DISPUTE_OPENED"].includes(type))
     return entityId ? `/home-creator/deals?tab=live&deal=${id}` : "/home-creator/deals?tab=live";
 
-  if (["DEAL_COMPLETED","DEAL_FINAL_POST_CONFIRMED","DEAL_CONCEPT_APPROVED","DEAL_CONTENT_APPROVED"].includes(type))
+  if (type === "DEAL_COMPLETED")
     return entityId ? `/home-creator/deals?tab=completed&deal=${id}` : "/home-creator/deals?tab=completed";
 
   if (type === "PAYOUT_RELEASED" || type === "PAYOUT_READY") return "/home-creator/earnings";
-  if (type === "PAYOUT_PENDING_KYC") return "/home-creator/profile#kyc";
+  if (type === "PAYOUT_PENDING_KYC" || type === "DEAL_COMPLETE_KYC_NEEDED") return "/home-creator/profile#kyc";
 
-  if (type === "DEAL_CANCELLED" || type === "NON_DELIVERY_RESOLVED")
+  if (["DEAL_CANCELLED","NON_DELIVERY_RESOLVED","DEAL_EXPIRED",
+       "AWB_WRONG_AUTO_CANCEL","PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-creator/deals?tab=cancelled&deal=${id}` : "/home-creator/deals?tab=cancelled";
 
   if (type === "PROFILE_APPROVED") return "/home-creator";
@@ -338,7 +341,7 @@ export function CreatorHeader({ badges, clearBadge, status = "", onLocked, onPop
                             onClick={() => {
                               if (!url) return;
                               if (status !== "ACTIVE" && isCampaignNotif(n)) { setDropdownLocked(true); setPopupOpen(false); return; }
-                              navigate(url); setPopupOpen(false);
+                              navigate(url); dispatchDealFocus(url); setPopupOpen(false);
                             }}
                             className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-white/[0.04] cursor-pointer"
                             style={{

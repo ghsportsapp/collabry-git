@@ -7,6 +7,7 @@ import Footer from "@/components/landing/Footer";
 import { usePopupQueue } from "@/hooks/usePopupQueue";
 import { useBrandSSE } from "@/hooks/useBrandSSE";
 import GlobalPopup from "@/components/GlobalPopup";
+import { dispatchDealFocus } from "@/lib/dealFocus";
 
 function timeAgo(date: string) {
   const diff = (Date.now() - new Date(date).getTime()) / 1000;
@@ -77,12 +78,14 @@ function getBrandNotifUrl(n: any): string | null {
        "AWB_WRONG_RAISED","PRODUCT_ISSUE_RAISED",
        "NON_DELIVERY_RESOLVED","DELIVERY_EXTENDED",
        "DEAL_DISPUTE_RESOLVED","DEAL_DISPUTE_OPENED",
-       "CREATOR_CANNOT_PROCEED","REFUND_TO_BRAND"].includes(type))
+       "CREATOR_CANNOT_PROCEED"].includes(type))
     return entityId ? `/home-brand/deals?tab=live&deal=${id}` : "/home-brand/deals?tab=live";
 
   if (type === "DEAL_COMPLETED")
     return entityId ? `/home-brand/deals?tab=completed&deal=${id}` : "/home-brand/deals?tab=completed";
-  if (type === "DEAL_CANCELLED")
+  // Cancellation / refund outcomes — the deal lives on the Cancelled tab.
+  if (["DEAL_CANCELLED","DEAL_EXPIRED","REFUND_TO_BRAND",
+       "AWB_WRONG_AUTO_CANCEL","PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-brand/deals?tab=cancelled&deal=${id}` : "/home-brand/deals?tab=cancelled";
 
   if (type === "DEAL_CHAT_MESSAGE")
@@ -303,7 +306,7 @@ function BrandHeader({ credits, onLocked, badges, clearBadge }: { credits: numbe
                         return (
                         <div key={n.id}
                           className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-white/[0.04] cursor-pointer"
-                          onClick={() => { if (notifUrl) { navigate(notifUrl); setPopupOpen(false); } }}
+                          onClick={() => { if (notifUrl) { navigate(notifUrl); dispatchDealFocus(notifUrl); setPopupOpen(false); } }}
                           style={{
                             background: n.isRead ? "transparent" : "rgba(225,79,105,0.08)",
                             borderTop: i > 0 ? "1px solid rgba(255,255,255,0.05)" : undefined,

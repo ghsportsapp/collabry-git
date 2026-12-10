@@ -780,11 +780,60 @@ router.post("/brand/requests/:id/stay-on-original", requireBrand, async (req: Re
 // DEALS (CREATOR)
 // =====================================================
 
+/* Deal statuses that fall under each tab. Shared by the creator + brand list
+   queries and the per-tab counts so the two can't drift. PENDING_PAYMENT is the
+   only Deal status under "pending"; the rest of the pending/cancelled slabs are
+   DealRequest rows + SELECTED campaign/barter offers, folded in below. */
+const LIVE_STATUSES = [
+  "LIVE","IN_ESCROW","IN_PROGRESS","DELIVERED","REVIEW","DISPUTE",
+  "CONCEPT_SUBMITTED","CONCEPT_APPROVED","PRODUCT_SHIPPED","PRODUCT_RECEIVED",
+  "PRODUCT_ISSUE_RAISED","AWAITING_CREATOR_ISSUE_DECISION","NON_DELIVERY_REPORTED",
+  "CONTENT_UPLOADED","REVISION_REQUESTED",
+  "POST_LIVE_PENDING","URL_FLAGGED","FINAL_POST_CONFIRMED","OVERDUE",
+];
+const COMPLETED_STATUSES = ["COMPLETED","CONTENT_APPROVED","DISPUTE_WINDOW_OPEN","DISPUTED"];
+const CANCELLED_STATUSES = ["CANCELLED","REJECTED","EXPIRED"];
+
+/* Per-tab counts for the four deal slabs, computed independent of the tab the
+   client is viewing so every slab shows a live badge. Reuses the status groups
+   above and the same pending/cancelled composition as the list handlers. */
+async function computeDealCounts(role: "creator" | "brand", id: string): Promise<{ live: number; pending: number; completed: number; cancelled: number }> {
+  const ownerCol = role === "creator" ? "creatorId" : "brandId";
+  const selectionsSql = role === "creator"
+    ? `SELECT ((SELECT COUNT(*) FROM "CampaignApplication" WHERE "creatorId"=$1 AND status='SELECTED')
+             + (SELECT COUNT(*) FROM "BarterApplication"   WHERE "creatorId"=$1 AND status='SELECTED'))::int AS c`
+    : `SELECT ((SELECT COUNT(*) FROM "CampaignApplication" ca JOIN "Campaign" c ON c.id=ca."campaignId" WHERE c."brandId"=$1 AND ca.status='SELECTED')
+             + (SELECT COUNT(*) FROM "BarterApplication" ba JOIN "BarterCampaign" bc ON bc.id=ba."barterId" WHERE bc."brandId"=$1 AND ba.status='SELECTED'))::int AS c`;
+
+  const [dealRows, openReqs, cancelledReqs, selections] = await Promise.all([
+    pool.query(`SELECT status, COUNT(*)::int AS c FROM "Deal" WHERE "${ownerCol}"=$1 GROUP BY status`, [id]),
+    pool.query(`SELECT COUNT(*)::int AS c FROM "DealRequest" dr WHERE dr."${ownerCol}"=$1 AND dr.status IN ('PENDING','NEGOTIATING') AND NOT EXISTS (SELECT 1 FROM "DealRequest" child WHERE child."parentRequestId"=dr.id)`, [id]),
+    pool.query(`SELECT COUNT(*)::int AS c FROM "DealRequest" dr WHERE dr."${ownerCol}"=$1 AND dr.status IN ('REJECTED','EXPIRED','CANCELLED') AND NOT EXISTS (SELECT 1 FROM "DealRequest" child WHERE child."parentRequestId"=dr.id)`, [id]),
+    pool.query(selectionsSql, [id]),
+  ]);
+
+  let live = 0, pendingPayment = 0, completed = 0, cancelled = 0;
+  for (const r of dealRows.rows) {
+    const s = r.status as string;
+    if (s === "PENDING_PAYMENT") pendingPayment += r.c;
+    else if (LIVE_STATUSES.includes(s)) live += r.c;
+    else if (COMPLETED_STATUSES.includes(s)) completed += r.c;
+    else if (CANCELLED_STATUSES.includes(s)) cancelled += r.c;
+  }
+  return {
+    live,
+    pending: pendingPayment + (openReqs.rows[0]?.c ?? 0) + (selections.rows[0]?.c ?? 0),
+    completed,
+    cancelled: cancelled + (cancelledReqs.rows[0]?.c ?? 0),
+  };
+}
+
 // GET /api/creator/deals?tab=live|pending|completed|cancelled
 router.get("/creator/deals", requireCreator, async (req: Request, res: Response): Promise<void> => {
   await expireOverdueRequests();
   const creatorId = (req as any).creatorId as string;
   const tab = (req.query["tab"] as string) || "live";
+  const counts = await computeDealCounts("creator", creatorId);
 
   if (tab === "pending") {
     // pending requests + PENDING_PAYMENT deals
@@ -843,6 +892,7 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
       [creatorId]
     );
     res.json({
+      counts,
       requests: reqs.rows.map(r => ({
         ...serializeRequest(r),
         brand: { id: r.brandId, companyName: r.brandName, logoUrl: r.brandLogo },
@@ -876,15 +926,9 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
   }
 
   let statusList: string[] = [];
-  if (tab === "live") statusList = [
-    "LIVE","IN_ESCROW","IN_PROGRESS","DELIVERED","REVIEW","DISPUTE",
-    "CONCEPT_SUBMITTED","CONCEPT_APPROVED","PRODUCT_SHIPPED","PRODUCT_RECEIVED",
-    "PRODUCT_ISSUE_RAISED","AWAITING_CREATOR_ISSUE_DECISION","NON_DELIVERY_REPORTED",
-    "CONTENT_UPLOADED","REVISION_REQUESTED",
-    "POST_LIVE_PENDING","URL_FLAGGED","FINAL_POST_CONFIRMED","OVERDUE"
-  ];
-  else if (tab === "completed") statusList = ["COMPLETED","CONTENT_APPROVED","DISPUTE_WINDOW_OPEN","DISPUTED"];
-  else if (tab === "cancelled") statusList = ["CANCELLED", "REJECTED", "EXPIRED"];
+  if (tab === "live") statusList = LIVE_STATUSES;
+  else if (tab === "completed") statusList = COMPLETED_STATUSES;
+  else if (tab === "cancelled") statusList = CANCELLED_STATUSES;
 
   const deals = await pool.query(
     `SELECT d.*, b."brandName" as "brandName", b."logoUrl" as "brandLogo",
@@ -924,6 +968,7 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
   }
 
   res.json({
+    counts,
     deals: deals.rows.map(d => ({
       ...serializeDeal(d),
       brand: { id: d.brandId, companyName: d.brandName, logoUrl: d.brandLogo },
@@ -940,6 +985,7 @@ router.get("/brand/deals", requireBrand, async (req: Request, res: Response): Pr
   await expireOverdueRequests();
   const brandId = (req as any).brandId as string;
   const tab = (req.query["tab"] as string) || "live";
+  const counts = await computeDealCounts("brand", brandId);
 
   if (tab === "pending") {
     // Pending Collabs = (a) requests where creator has not yet responded (latest in chain, status PENDING/NEGOTIATING from this brand) +
@@ -993,6 +1039,7 @@ router.get("/brand/deals", requireBrand, async (req: Request, res: Response): Pr
       [brandId]
     );
     res.json({
+      counts,
       requests: reqs.rows.map(r => ({
         ...serializeRequest(r),
         creator: { id: r.creatorIdJoined, fullName: r.creatorName, instagramHandle: r.instagramHandle, profilePhotoUrl: r.profilePhotoUrl, followerCount: r.followerCount },
@@ -1013,15 +1060,9 @@ router.get("/brand/deals", requireBrand, async (req: Request, res: Response): Pr
   }
 
   let statusList: string[] = [];
-  if (tab === "live") statusList = [
-    "LIVE","IN_ESCROW","IN_PROGRESS","DELIVERED","REVIEW","DISPUTE",
-    "CONCEPT_SUBMITTED","CONCEPT_APPROVED","PRODUCT_SHIPPED","PRODUCT_RECEIVED",
-    "PRODUCT_ISSUE_RAISED","AWAITING_CREATOR_ISSUE_DECISION","NON_DELIVERY_REPORTED",
-    "CONTENT_UPLOADED","REVISION_REQUESTED",
-    "POST_LIVE_PENDING","URL_FLAGGED","FINAL_POST_CONFIRMED","OVERDUE"
-  ];
-  else if (tab === "completed") statusList = ["COMPLETED","CONTENT_APPROVED","DISPUTE_WINDOW_OPEN","DISPUTED"];
-  else if (tab === "cancelled") statusList = ["CANCELLED", "REJECTED", "EXPIRED"];
+  if (tab === "live") statusList = LIVE_STATUSES;
+  else if (tab === "completed") statusList = COMPLETED_STATUSES;
+  else if (tab === "cancelled") statusList = CANCELLED_STATUSES;
 
   const deals = await pool.query(
     `SELECT d.*, c."fullName" as "creatorName", c."instagramHandle", c."profilePhotoUrl", c."followerCount",
@@ -1058,7 +1099,7 @@ router.get("/brand/deals", requireBrand, async (req: Request, res: Response): Pr
     }));
   }
 
-  res.json({ deals: deals.rows.map(serializeDeal), cancelledRequests });
+  res.json({ counts, deals: deals.rows.map(serializeDeal), cancelledRequests });
 });
 
 // ── Direct-deal payment helpers (shared by the no-gateway stub + Razorpay verify) ──

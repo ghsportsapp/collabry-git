@@ -8,6 +8,7 @@ import DealScriptModal, { hasDealScript } from "@/components/DealScriptModal";
 import DealDeliverablesPanel from "@/components/DealDeliverablesPanel";
 import DealProgressBar from "@/components/DealProgressBar";
 import { CreatorLayout } from "@/components/CreatorNavLayout";
+import { DEAL_FOCUS_EVENT, type DealFocusDetail } from "@/lib/dealFocus";
 
 const POPPINS = "'Poppins', sans-serif";
 const PINK = "#E14F69";
@@ -148,6 +149,7 @@ interface RequestRow {
 }
 
 type Tab = "live" | "pending" | "completed" | "cancelled";
+type TabCounts = { live: number; pending: number; completed: number; cancelled: number };
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "live",      label: "Live Deal" },
@@ -182,8 +184,18 @@ export default function CreatorDeals() {
     const p = new URLSearchParams(window.location.search).get("tab");
     return (["live","pending","completed","cancelled"].includes(p ?? "") ? p : "live") as Tab;
   });
-  const targetDealId = (() => { try { return new URLSearchParams(window.location.search).get("deal"); } catch { return null; } })();
-  const chatDealId = (() => { try { const p = new URLSearchParams(window.location.search); return p.get("chat") === "1" ? p.get("deal") : null; } catch { return null; } })();
+  // Deal to scroll to / chat to open. Seeded from the URL on first mount; also
+  // driven by the collabry:deal-focus event so a notification click works even
+  // when already on this page (where a query-only URL change wouldn't re-render).
+  const [focusDealId, setFocusDealId] = useState<string | null>(() => {
+    try { return new URLSearchParams(window.location.search).get("deal"); } catch { return null; }
+  });
+  const [focusChatId, setFocusChatId] = useState<string | null>(() => {
+    try { const p = new URLSearchParams(window.location.search); return p.get("chat") === "1" ? p.get("deal") : null; } catch { return null; }
+  });
+  // Guards the scroll-to-deal so a background 30s refresh (which replaces `deals`)
+  // can't re-yank the view. Only a genuinely new target resets it.
+  const scrolledForRef = useRef<string | null>(null);
   useEffect(() => {
     const handler = (e: Event) => {
       const t = (e as CustomEvent<{ tab: string }>).detail?.tab;
@@ -192,7 +204,20 @@ export default function CreatorDeals() {
     window.addEventListener("collabry:tab", handler);
     return () => window.removeEventListener("collabry:tab", handler);
   }, []);
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const d = (e as CustomEvent<DealFocusDetail>).detail;
+      if (!d?.dealId) return;
+      if (["live", "pending", "completed", "cancelled"].includes(d.tab)) setTab(d.tab as Tab);
+      scrolledForRef.current = null;     // allow a re-scroll even to the same deal
+      setFocusDealId(d.dealId);
+      if (d.chat) setFocusChatId(d.dealId);
+    };
+    window.addEventListener(DEAL_FOCUS_EVENT, handler);
+    return () => window.removeEventListener(DEAL_FOCUS_EVENT, handler);
+  }, []);
   const [loading, setLoading] = useState(false);
+  const [counts, setCounts] = useState<TabCounts | null>(null);
   const [deals, setDeals] = useState<DealRow[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [pendingPaymentDeals, setPendingPaymentDeals] = useState<DealRow[]>([]);
@@ -213,6 +238,7 @@ export default function CreatorDeals() {
       const r = await apiFetchRef.current(`/api/creator/deals?tab=${tab}`);
       if (r.ok) {
         const d = await r.json();
+        if (d.counts) setCounts(d.counts);
         if (tab === "pending") {
           setRequests(d.requests ?? []);
           setPendingPaymentDeals(d.pendingPaymentDeals ?? []);
@@ -237,18 +263,21 @@ export default function CreatorDeals() {
   }, [load]);
 
   useEffect(() => {
-    if (!targetDealId) return;
+    if (!focusDealId) return;
+    if (scrolledForRef.current === focusDealId) return; // already handled this target
+    // The card may not be in the DOM yet (list still loading, or a tab switch is
+    // in flight). Bail now; this effect re-runs when `deals` arrives.
+    const el = document.getElementById(`deal-card-${focusDealId}`);
+    if (!el) return;
+    scrolledForRef.current = focusDealId; // mark done before the async scroll
     const timer = setTimeout(() => {
-      const el = document.getElementById(`deal-card-${targetDealId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.style.transition = "box-shadow 0.3s ease";
-        el.style.boxShadow = "0 0 0 3px rgba(240,24,122,0.70)";
-        setTimeout(() => { el.style.boxShadow = "none"; }, 2200);
-      }
-    }, 400);
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.style.transition = "box-shadow 0.3s ease";
+      el.style.boxShadow = "0 0 0 3px rgba(240,24,122,0.70)";
+      setTimeout(() => { el.style.boxShadow = "none"; }, 2200);
+    }, 150);
     return () => clearTimeout(timer);
-  }, [deals, pendingPaymentDeals, targetDealId]);
+  }, [deals, pendingPaymentDeals, focusDealId]);
 
   // Always keep a ref to the latest load so the refresh listener can call it
   // even when tab or other deps haven't changed.
@@ -283,7 +312,9 @@ export default function CreatorDeals() {
 
           {/* Tab bar */}
           <div className="grid grid-cols-4 gap-1.5 mt-6">
-            {TABS.map(t => (
+            {TABS.map(t => {
+              const n = counts ? counts[t.key] : null;
+              return (
               <button key={t.key} onClick={() => setTab(t.key)}
                 className="py-2.5 rounded-full text-[11px] sm:text-[12px] font-semibold text-center"
                 style={{
@@ -293,9 +324,10 @@ export default function CreatorDeals() {
                   fontFamily: POPPINS,
                   cursor: "pointer",
                 }}>
-                {t.label}
+                {t.label}{n != null ? ` (${n})` : ""}
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -314,7 +346,7 @@ export default function CreatorDeals() {
           ) : tab === "pending" ? (
             <PendingTab requests={requests} pendingPaymentDeals={pendingPaymentDeals} selections={pendingCampaignSelections} apiFetch={apiFetch} onRefresh={load} />
           ) : tab === "live" ? (
-            <LiveTab deals={deals} apiFetch={apiFetch} onRefresh={load} chatDealId={chatDealId} />
+            <LiveTab deals={deals} apiFetch={apiFetch} onRefresh={load} chatDealId={focusChatId} />
           ) : (
             <HistoryTab deals={deals} cancelledRequests={cancelledRequests} tab={tab} />
           )}
@@ -1419,7 +1451,7 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
                   : <ChevronDown size={15} color="rgba(255,255,255,0.70)" />}
               </button>
               {openChat === d.id && (
-                <div id={`deal-chat-${d.id}`} style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 12, padding: 14, marginTop: 6 }}>
+                <div id={`deal-chat-${d.id}`} style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 12, padding: 14, marginTop: 6, height: "clamp(360px, 52vh, 460px)" }}>
                   <DealChat
                     dealId={d.id}
                     currentUserType="CREATOR"

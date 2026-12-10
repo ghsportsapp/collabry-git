@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, CheckCircle, XCircle, Eye, Sparkles, ShieldCheck, Shie
 import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
 import { CreatorLayout, PINK, POPPINS, BG } from "@/components/CreatorNavLayout";
 import LockedFeatureModal from "@/components/LockedFeatureModal";
+import { dispatchDealFocus } from "@/lib/dealFocus";
 
 function timeAgo(date: string) {
   const diff = (Date.now() - new Date(date).getTime()) / 1000;
@@ -82,28 +83,29 @@ function getNotifUrl(n: any): string | null {
   if (type === "REQUEST_REJECTED")
     return entityId ? `/home-creator/deals?tab=cancelled&deal=${id}` : "/home-creator/deals?tab=cancelled";
 
-  // Live-deal types (product, content, revisions, shipping, dispute)
+  // Live-deal types (product, content, revisions, shipping, dispute). Concept/
+  // content approved and final-post confirmed KEEP the deal live (it's not done
+  // until DEAL_COMPLETED), so they belong on the Live tab, not Completed.
   if ([
     "DEAL_LIVE", "PRODUCT_SHIPPED", "PRODUCT_RESHIPPED", "PRODUCT_RECEIVED",
     "DEAL_CONCEPT_REVISION_REQUESTED", "DEAL_CONTENT_REVISION_REQUESTED",
+    "DEAL_CONCEPT_APPROVED", "DEAL_CONTENT_APPROVED", "DEAL_FINAL_POST_CONFIRMED",
     "DELIVERY_WARNING", "MAKE_IT_REQUEST", "AWB_CONFIRMED", "AWB_UPDATED",
     "DELIVERY_EXTENDED", "DEAL_OVERDUE_CREATOR", "DEAL_DISPUTE_OPENED",
   ].includes(type))
     return entityId ? `/home-creator/deals?tab=live&deal=${id}` : "/home-creator/deals?tab=live";
 
   // Completed-deal types
-  if ([
-    "DEAL_COMPLETED", "DEAL_FINAL_POST_CONFIRMED",
-    "DEAL_CONCEPT_APPROVED", "DEAL_CONTENT_APPROVED",
-  ].includes(type))
+  if (type === "DEAL_COMPLETED")
     return entityId ? `/home-creator/deals?tab=completed&deal=${id}` : "/home-creator/deals?tab=completed";
 
-  // Payout
+  // Payout / KYC (deal is done but payout is blocked on KYC → send to KYC)
   if (type === "PAYOUT_RELEASED" || type === "PAYOUT_READY") return "/home-creator/earnings";
-  if (type === "PAYOUT_PENDING_KYC") return "/home-creator/profile#kyc";
+  if (type === "PAYOUT_PENDING_KYC" || type === "DEAL_COMPLETE_KYC_NEEDED") return "/home-creator/profile#kyc";
 
   // Cancelled / resolved
-  if (type === "DEAL_CANCELLED" || type === "NON_DELIVERY_RESOLVED")
+  if (["DEAL_CANCELLED", "NON_DELIVERY_RESOLVED", "DEAL_EXPIRED",
+       "AWB_WRONG_AUTO_CANCEL", "PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-creator/deals?tab=cancelled&deal=${id}` : "/home-creator/deals?tab=cancelled";
 
   // Profile / KYC
@@ -169,7 +171,7 @@ export default function CreatorNotifications() {
   function handleClick(n: any) {
     if (status !== "ACTIVE" && isCampaignNotif(n)) { setShowLocked(true); return; }
     const url = getNotifUrl(n);
-    if (url) navigate(url);
+    if (url) { navigate(url); dispatchDealFocus(url); }
   }
 
   return (

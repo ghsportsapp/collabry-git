@@ -7,6 +7,7 @@ import {
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { useBrandCredits } from "@/hooks/useBrandCredits";
 import { BrandLayout, PINK, POPPINS, BG } from "@/components/BrandLayout";
+import { dispatchDealFocus } from "@/lib/dealFocus";
 
 function timeAgo(date: string) {
   const diff = (Date.now() - new Date(date).getTime()) / 1000;
@@ -90,7 +91,7 @@ function getNotifUrl(n: any): string | null {
     "AWB_WRONG_RAISED", "PRODUCT_ISSUE_RAISED",
     "NON_DELIVERY_RESOLVED", "DELIVERY_EXTENDED",
     "DEAL_DISPUTE_RESOLVED", "DEAL_DISPUTE_OPENED",
-    "CREATOR_CANNOT_PROCEED", "REFUND_TO_BRAND",
+    "CREATOR_CANNOT_PROCEED",
   ].includes(type))
     return entityId ? `/home-brand/deals?tab=live&deal=${id}` : "/home-brand/deals?tab=live";
 
@@ -98,8 +99,9 @@ function getNotifUrl(n: any): string | null {
   if (type === "DEAL_COMPLETED")
     return entityId ? `/home-brand/deals?tab=completed&deal=${id}` : "/home-brand/deals?tab=completed";
 
-  // Cancelled
-  if (type === "DEAL_CANCELLED")
+  // Cancelled / refund outcomes — the deal lives on the Cancelled tab.
+  if (["DEAL_CANCELLED", "DEAL_EXPIRED", "REFUND_TO_BRAND",
+       "AWB_WRONG_AUTO_CANCEL", "PRODUCT_ISSUE_AUTO_CANCEL"].includes(type))
     return entityId ? `/home-brand/deals?tab=cancelled&deal=${id}` : "/home-brand/deals?tab=cancelled";
 
   // Chat / entity-based fallback
@@ -139,7 +141,7 @@ export default function BrandNotifications() {
 
   function handleClick(n: any) {
     const url = getNotifUrl(n);
-    if (url) navigate(url);
+    if (url) { navigate(url); dispatchDealFocus(url); }
   }
 
   return (
