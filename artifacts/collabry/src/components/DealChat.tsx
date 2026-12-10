@@ -76,74 +76,25 @@ function dayKey(iso: string) {
   return new Date(d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })).toISOString().slice(0, 10);
 }
 
-function PermanentSafetyBanner() {
+function SafetyNotice() {
   return (
     <div
       style={{
-        background: "rgba(240,24,122,0.14)",
-        border: "1px solid rgba(240,24,122,0.45)",
-        borderRadius: 14,
-        padding: "10px 12px",
+        background: "rgba(240,24,122,0.12)",
+        border: "1px solid rgba(240,24,122,0.40)",
+        borderRadius: 12,
+        padding: "8px 11px",
         marginBottom: 8,
         flexShrink: 0,
         display: "flex",
         alignItems: "flex-start",
-        gap: 8,
+        gap: 7,
       }}
     >
-      <Shield size={14} color={PINK} style={{ flexShrink: 0, marginTop: 2 }} />
-      <p style={{ color: "#fff", fontSize: 11, fontFamily: POPPINS, lineHeight: 1.55, margin: 0 }}>
-        <strong style={{ color: PINK }}>Stay safe on Collabry.</strong> Keep all payments, deliverables, and communication on this platform. Never share personal contact details — moving deals off-platform voids your escrow protection and may result in account termination.
+      <Shield size={13} color={PINK} style={{ flexShrink: 0, marginTop: 1 }} />
+      <p style={{ color: "rgba(255,255,255,0.92)", fontSize: 11, fontFamily: POPPINS, lineHeight: 1.45, margin: 0 }}>
+        Keep all payments, deliverables &amp; chat on Collabry — don't share personal contact details. It protects your escrow.
       </p>
-    </div>
-  );
-}
-
-function ModerationNotice({ dealId }: { dealId: string }) {
-  const lsKey = `collabry_chat_notice_${dealId}`;
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(lsKey) === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  function toggle() {
-    const next = !collapsed;
-    setCollapsed(next);
-    try {
-      localStorage.setItem(lsKey, next ? "1" : "0");
-    } catch {}
-  }
-
-  return (
-    <div
-      style={{
-        background: "rgba(240,24,122,0.10)",
-        border: "1px solid rgba(240,24,122,0.30)",
-        borderRadius: 14,
-        padding: collapsed ? "10px 14px" : "12px 14px",
-        marginBottom: 10,
-        flexShrink: 0,
-      }}
-    >
-      <button
-        onClick={toggle}
-        style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", background: "none", border: "none", cursor: "pointer", padding: 0 }}
-      >
-        <Shield size={14} color={PINK} style={{ flexShrink: 0 }} />
-        <span style={{ color: PINK, fontSize: 12, fontWeight: 700, fontFamily: POPPINS, flex: 1, textAlign: "left" }}>
-          🛡️ Chat Moderation Notice
-        </span>
-        {collapsed ? <ChevronDown size={14} color={PINK} /> : <ChevronUp size={14} color={PINK} />}
-      </button>
-      {!collapsed && (
-        <p style={{ color: "rgba(255,255,255,0.90)", fontSize: 11, fontFamily: POPPINS, marginTop: 8, lineHeight: 1.6, margin: "8px 0 0" }}>
-          This chat is monitored by the Collabry team. Please do not share phone numbers, email addresses, or any personal contact details.
-          Abuse or harassment may result in account suspension. Keep all deal communication within Collabry for your protection.
-        </p>
-      )}
     </div>
   );
 }
@@ -354,8 +305,7 @@ export default function DealChat({ dealId, currentUserType, apiFetch, dealStatus
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
-      <PermanentSafetyBanner />
-      <ModerationNotice dealId={dealId} />
+      <SafetyNotice />
       <div
         ref={scrollRef}
         onScroll={handleScroll}

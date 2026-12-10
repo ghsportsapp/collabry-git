@@ -1451,7 +1451,7 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
                   : <ChevronDown size={15} color="rgba(255,255,255,0.70)" />}
               </button>
               {openChat === d.id && (
-                <div id={`deal-chat-${d.id}`} style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 12, padding: 14, marginTop: 6, height: "clamp(360px, 52vh, 460px)" }}>
+                <div id={`deal-chat-${d.id}`} style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 12, padding: 14, marginTop: 6, height: "clamp(420px, 60vh, 560px)" }}>
                   <DealChat
                     dealId={d.id}
                     currentUserType="CREATOR"

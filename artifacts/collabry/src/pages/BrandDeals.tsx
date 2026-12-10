@@ -1856,7 +1856,7 @@ function DealsList({ deals, variant, apiFetch, onRefresh, cancelledRequests = []
                 : <ChevronDown className="w-3.5 h-3.5 text-white/70" />}
             </button>
             {openChat === d.id && (
-              <div className="rounded-xl p-4 mt-1" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(240,24,122,0.15)", boxShadow: "0 0 16px rgba(240,24,122,0.05)", height: "clamp(360px, 52vh, 460px)" }}>
+              <div className="rounded-xl p-4 mt-1" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(240,24,122,0.15)", boxShadow: "0 0 16px rgba(240,24,122,0.05)", height: "clamp(420px, 60vh, 560px)" }}>
                 <DealChat
                   dealId={d.id}
                   currentUserType="BRAND"
