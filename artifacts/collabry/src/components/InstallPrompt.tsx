@@ -93,17 +93,30 @@ export function InstallPrompt() {
         >
           Install
         </button>
+        {/* Close sits ABOVE the card's top-right so the chatbot FAB (bottom-right)
+            can't overlap it on mobile — it floats clear of both. */}
         <button
           aria-label="Dismiss"
           onClick={dismiss}
           style={{
-            background: "transparent",
-            color: "#7d7d87",
-            border: 0,
+            position: "absolute",
+            top: -14,
+            right: 6,
+            width: 30,
+            height: 30,
+            borderRadius: "50%",
+            background: "#23232c",
+            color: "#fff",
+            border: "1px solid rgba(255,255,255,0.18)",
+            boxShadow: "0 4px 14px rgba(0,0,0,0.55)",
             fontSize: 18,
             lineHeight: 1,
             cursor: "pointer",
-            padding: 4,
+            padding: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2,
           }}
         >
           ×

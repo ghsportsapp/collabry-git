@@ -159,7 +159,7 @@ function MessageBubble({ msg }: { msg: DealMessage }) {
   const isBrand = msg.senderType === "BRAND";
   const alignRight = isBrand;
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: alignRight ? "flex-end" : "flex-start", marginBottom: 12 }}>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: alignRight ? "flex-end" : "flex-start", marginBottom: 12, maxWidth: "100%", minWidth: 0 }}>
       <span style={{ color: "rgba(255,255,255,0.70)", fontSize: 10, fontFamily: POPPINS, marginBottom: 4, paddingInline: 2 }}>
         {isBrand ? "Brand" : "Creator"} · {formatIST(msg.createdAt)}
       </span>
@@ -167,6 +167,7 @@ function MessageBubble({ msg }: { msg: DealMessage }) {
         style={{
           maxWidth: "82%",
           minWidth: "min(220px, 100%)",
+          boxSizing: "border-box",
           marginLeft: alignRight ? "auto" : 0,
           marginRight: alignRight ? 0 : "auto",
           padding: "11px 14px",
@@ -178,6 +179,7 @@ function MessageBubble({ msg }: { msg: DealMessage }) {
           fontFamily: POPPINS,
           lineHeight: 1.55,
           wordBreak: "break-word",
+          overflowWrap: "anywhere",
           whiteSpace: "pre-wrap",
           boxShadow: alignRight ? "0 10px 24px rgba(240,24,122,0.08)" : "none",
         }}
@@ -304,7 +306,7 @@ export default function DealChat({ dealId, currentUserType, apiFetch, dealStatus
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, maxWidth: "100%", overflowX: "hidden" }}>
       <SafetyNotice />
       <div
         ref={scrollRef}
@@ -313,6 +315,8 @@ export default function DealChat({ dealId, currentUserType, apiFetch, dealStatus
           flex: 1,
           minHeight: 0,
           overflowY: "auto",
+          overflowX: "hidden",
+          maxWidth: "100%",
           padding: "6px 2px 12px",
           display: "flex",
           flexDirection: "column",

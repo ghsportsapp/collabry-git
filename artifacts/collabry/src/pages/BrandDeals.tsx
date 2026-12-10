@@ -284,7 +284,7 @@ export default function BrandDeals() {
         </div>
 
         {/* Tabs — full width, evenly spaced */}
-        <div className="grid grid-cols-4 gap-1.5 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-4">
           {TABS.map(t => {
             const n = counts ? counts[t.id] : null;
             return (

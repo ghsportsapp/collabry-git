@@ -311,7 +311,7 @@ export default function CreatorDeals() {
           </p>
 
           {/* Tab bar */}
-          <div className="grid grid-cols-4 gap-1.5 mt-6">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mt-6">
             {TABS.map(t => {
               const n = counts ? counts[t.key] : null;
               return (
