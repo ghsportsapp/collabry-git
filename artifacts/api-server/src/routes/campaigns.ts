@@ -535,6 +535,11 @@ router.get("/brand/campaigns/:id/applications", requireBrand, async (req: Reques
   const camp = await pool.query(`SELECT id FROM "Campaign" WHERE id=$1 AND "brandId"=$2`, [req.params["id"], brandId]);
   if (!camp.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
   const { page, limit, offset, wantsPaging } = readPaging(req);
+  // White Glove perk: active WG brands see the creator's @handle on the
+  // applicants + shortlisted tabs, and may search by it. Everyone else is
+  // unchanged — the handle is withheld and the search param is ignored.
+  const wg = await isActiveWhiteGloveMember(brandId);
+  const unameSearch = wg && typeof req.query["username"] === "string" ? (req.query["username"] as string).trim() : "";
   if (status === "SELECTED") {
     const apps = await pool.query(
       `SELECT ca.id, ca.status, ca."appliedAt", ca."selectedAt", ca."confirmationDeadline",
@@ -566,8 +571,10 @@ router.get("/brand/campaigns/:id/applications", requireBrand, async (req: Reques
        Built twice because the two queries bind a different number of params
        before the filters: the list binds id + brandId, the count only id. */
     const { conditions, params: filterParams } = await buildCreatorFilters(req.query as any, "cr", 2);
+    if (unameSearch) { conditions.push(`cr."instagramHandle" ILIKE '%'||$${2 + filterParams.length + 1}||'%'`); filterParams.push(unameSearch); }
     const filterSql = conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
     const countF = await buildCreatorFilters(req.query as any, "cr", 1);
+    if (unameSearch) { countF.conditions.push(`cr."instagramHandle" ILIKE '%'||$${1 + countF.params.length + 1}||'%'`); countF.params.push(unameSearch); }
     const countFilterSql = countF.conditions.length ? ` AND ${countF.conditions.join(" AND ")}` : "";
     const apps = await pool.query(
       `SELECT ca.id, ca.status, ca."appliedAt", ca."shortlistedAt", ca."unlockedAt",
@@ -609,7 +616,9 @@ router.get("/brand/campaigns/:id/applications", requireBrand, async (req: Reques
         isUnlocked: false,
         // Photo is not identifying enough to gate — search shows it too. Name
         // and handle are the fields the unlock actually buys, and they are
-        // simply absent from this object.
+        // simply absent from this object — EXCEPT the @handle for active White
+        // Glove brands, who get it as a view-only perk (fullName stays gated).
+        ...(wg ? { instagramHandle: a.instagramHandle } : {}),
         profilePhotoUrl: a.profilePhotoUrl,
         creatorId: a.creatorId,
         followerCount: a.followerCount,
@@ -632,9 +641,11 @@ router.get("/brand/campaigns/:id/applications", requireBrand, async (req: Reques
   }
   // PENDING — partial data only
   const { conditions: pendConds, params: pendParams } = await buildCreatorFilters(req.query as any, "cr", 1);
+  if (unameSearch) { pendConds.push(`cr."instagramHandle" ILIKE '%'||$${1 + pendParams.length + 1}||'%'`); pendParams.push(unameSearch); }
   const pendFilterSql = pendConds.length ? ` AND ${pendConds.join(" AND ")}` : "";
   const apps = await pool.query(
     `SELECT ca.id, ca.status, ca."appliedAt",
+            ${wg ? `cr."instagramHandle",` : ``}
             cr."followerCount",
             cr."audienceGenderFemale", cr."audienceGenderMale",
             cr."audienceAge", cr."audienceLocation", cr."campaignGoal",
@@ -1093,11 +1104,17 @@ router.get("/brand/barter/:id/applications", requireBrand, async (req: Request, 
   const barter = await pool.query(`SELECT id FROM "BarterCampaign" WHERE id=$1 AND "brandId"=$2`, [req.params["id"], brandId]);
   if (!barter.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
   const { page, limit, offset, wantsPaging } = readPaging(req);
+  // White Glove perk — same as the paid endpoint: active WG brands see the
+  // @handle on applicants + shortlisted and may search by it. Never on SELECTED
+  // (left exactly as-is), never for non-WG.
+  const wg = await isActiveWhiteGloveMember(brandId);
+  const unameSearch = wg && typeof req.query["username"] === "string" ? (req.query["username"] as string).trim() : "";
   if (status === "SHORTLISTED" || status === "SELECTED") {
     /* Filters apply to Shortlisted only — Selected is never filtered. */
     const { conditions, params: filterParams } = status === "SHORTLISTED"
       ? await buildCreatorFilters(req.query as any, "cr", 2)
       : { conditions: [] as string[], params: [] as unknown[] };
+    if (status === "SHORTLISTED" && unameSearch) { conditions.push(`cr."instagramHandle" ILIKE '%'||$${2 + filterParams.length + 1}||'%'`); filterParams.push(unameSearch); }
     const filterSql = conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
     const whereClause = status === "SELECTED"
       ? `ba."barterId"=$1 AND ba.status IN ('SELECTED','CONFIRMED')`
@@ -1127,6 +1144,7 @@ router.get("/brand/barter/:id/applications", requireBrand, async (req: Request, 
     const countF = status === "SHORTLISTED"
       ? await buildCreatorFilters(req.query as any, "cr", 1)
       : { conditions: [] as string[], params: [] as unknown[] };
+    if (status === "SHORTLISTED" && unameSearch) { countF.conditions.push(`cr."instagramHandle" ILIKE '%'||$${1 + countF.params.length + 1}||'%'`); countF.params.push(unameSearch); }
     const countWhere = status === "SELECTED"
       ? `ba."barterId"=$1 AND ba.status IN ('SELECTED','CONFIRMED')`
       : `ba."barterId"=$1 AND ba.status='SHORTLISTED'${countF.conditions.length ? ` AND ${countF.conditions.join(" AND ")}` : ""}`;
@@ -1139,9 +1157,10 @@ router.get("/brand/barter/:id/applications", requireBrand, async (req: Request, 
     const masked = apps.rows.map((r: any) => {
       const isUnlocked = !!r.unlockedAt || !!r.globallyUnlocked || r.status === "SELECTED";
       if (status === "SHORTLISTED" && !isUnlocked) {
-        // Photo stays: the card shows it, the same way search does. Only the
-        // name and handle are withheld until the 1-credit unlock.
-        return { ...r, fullName: null, instagramHandle: null, isUnlocked: false };
+        // Photo stays: the card shows it, the same way search does. Name and
+        // handle are withheld until the 1-credit unlock — EXCEPT the @handle for
+        // active White Glove brands (view-only perk; fullName stays gated).
+        return { ...r, fullName: null, instagramHandle: wg ? r.instagramHandle : null, isUnlocked: false };
       }
       return { ...r, isUnlocked };
     });
@@ -1150,12 +1169,15 @@ router.get("/brand/barter/:id/applications", requireBrand, async (req: Request, 
   }
   // PENDING — partial
   const { conditions: pendConds, params: pendParams } = await buildCreatorFilters(req.query as any, "cr", 1);
+  if (unameSearch) { pendConds.push(`cr."instagramHandle" ILIKE '%'||$${1 + pendParams.length + 1}||'%'`); pendParams.push(unameSearch); }
   const pendFilterSql = pendConds.length ? ` AND ${pendConds.join(" AND ")}` : "";
   const apps = await pool.query(
     /* `profilePhotoUrl`, `images` and `state` were absent here, which is why
        barter Applications rendered no photo and no content strip while the paid
-       equivalent did. Identity (name/handle) stays out — the card masks it. */
+       equivalent did. Identity (name) stays out — the card masks it. The @handle
+       is added only for active White Glove brands (view-only perk). */
     `SELECT ba.id, ba.status, ba."appliedAt", ba."creatorId",
+            ${wg ? `cr."instagramHandle",` : ``}
             cr."followerCount",cr."audienceGenderFemale",cr."audienceGenderMale",cr."audienceAge",cr."audienceLocation",
             cr."reelPriceMin",cr."reelPriceMax",cr."storyPriceMin",cr."storyPriceMax",cr."postPriceMin",cr."postPriceMax",
             cr."averageRating",cr."ratingCount",cr."gender" as "creatorGender",cr."contentType",EXTRACT(YEAR FROM AGE(cr."dateOfBirth"))::int as "creatorAge",

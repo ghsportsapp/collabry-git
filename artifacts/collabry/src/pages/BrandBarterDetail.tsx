@@ -137,13 +137,27 @@ export default function BrandBarterDetail() {
   const [tab, setTab] = useState(() => readReturnTab("barter", params?.id ?? "") ?? 0);
   const [barter, setBarter] = useState<any>(null);
   const [filterOpts, setFilterOpts] = useState<FilterOptions | null>(null);
+  // White Glove perk: show the creator @handle on applicants/shortlisted and a
+  // username search bar. Server enforces it too — this only drives the UI.
+  const [isWhiteGlove, setIsWhiteGlove] = useState(false);
+  const [usernameSearch, setUsernameSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    if (!brandId) return;
+    apiFetch(`/api/brand/white-glove/my-membership`).then(r => r.ok ? r.json() : null)
+      .then(d => setIsWhiteGlove(d?.active === true)).catch(() => setIsWhiteGlove(false));
+  }, [brandId, apiFetch]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(usernameSearch), 300);
+    return () => clearTimeout(t);
+  }, [usernameSearch]);
   /* Server-side paging (50/page) plus filter/page/scroll restore on return from
      a creator profile. Filters apply across the whole applicant set, not the
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
     filters, setFilters, setPage, reload: loadApps, openProfile,
-  } = useCampaignApplicants({ kind: "barter", campaignId: id, tab, apiFetch, enabled: !!brandId });
+  } = useCampaignApplicants({ kind: "barter", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
   const [celeb, setCeleb] = useState<{ show: boolean; username: string | null; fullName: string | null }>({ show: false, username: null, fullName: null });
@@ -469,6 +483,19 @@ export default function BrandBarterDetail() {
               ))}
             </div>
 
+            {/* White Glove only: username search, above the filter row, on the
+                applicants + shortlisted tabs. */}
+            {isWhiteGlove && tab !== 2 && (
+              <input
+                type="text"
+                value={usernameSearch}
+                onChange={e => setUsernameSearch(e.target.value)}
+                placeholder="Search by @username"
+                className="w-full mb-3 px-4 py-2.5 rounded-xl text-white text-sm outline-none"
+                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", fontFamily: POPPINS }}
+              />
+            )}
+
             {/* Above the loading branch on purpose: the bar must not unmount
                 while a page or filter change is in flight, or the dropdown
                 disappears under the cursor mid-selection. */}
@@ -606,7 +633,9 @@ export default function BrandBarterDetail() {
                 {apps !== null && apps.length === 0 ? (
                   <div className="text-center py-10">
                     <p className="text-white/70 text-xs" style={{ fontFamily: POPPINS }}>
-                      {tab === 0 ? "No pending applications yet" : "No shortlisted creators yet"}
+                      {isWhiteGlove && debouncedSearch.trim()
+                        ? "No creators match your search."
+                        : tab === 0 ? "No pending applications yet" : "No shortlisted creators yet"}
                     </p>
                   </div>
                 ) : tab === 0 ? (
@@ -614,6 +643,7 @@ export default function BrandBarterDetail() {
                       <ApplicantCard
                         key={app.id}
                         app={app}
+                        username={isWhiteGlove ? app.instagramHandle : undefined}
                         footer={
                           <button onClick={() => handleShortlist(app.id)}
                             className="w-full py-2.5 rounded-xl text-white font-semibold text-xs" style={{ background: PINK, fontFamily: POPPINS }}>
@@ -625,13 +655,14 @@ export default function BrandBarterDetail() {
                   ) : (
                     (apps ?? []).map((app: any) => {
                       const isLocked = !app.isUnlocked;
-                      /* Identity stays off the card at every stage, matching
-                         search and the paid page. The 1-credit unlock below is
-                         unchanged — it reveals name/handle on the full profile. */
+                      /* Full name stays off the card until the 1-credit unlock,
+                         matching search and the paid page. The @handle is shown
+                         only for White Glove brands (view-only perk). */
                       return (
                         <ApplicantCard
                           key={app.id}
                           app={app}
+                          username={isWhiteGlove ? app.instagramHandle : undefined}
                           footer={
                             <div className="flex gap-2">
                               {isLocked ? (

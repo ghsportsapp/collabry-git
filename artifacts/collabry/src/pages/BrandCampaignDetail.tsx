@@ -148,12 +148,13 @@ function CreatorTagsRow({ app }: { app: any }) {
 
 // ── Applicant cards ──────────────────────────────────────────────────────────
 
-function AnonymousCard({ app, onShortlist }: { app: any; onShortlist: (id: string) => Promise<boolean> }) {
+function AnonymousCard({ app, onShortlist, username }: { app: any; onShortlist: (id: string) => Promise<boolean>; username?: string | null }) {
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
   return (
     <ApplicantCard
       app={app}
+      username={username}
       footer={
         <button
           onClick={async () => { setLoading(true); const ok = await onShortlist(app.id); setLoading(false); if (ok) setDone(true); }}
@@ -167,20 +168,22 @@ function AnonymousCard({ app, onShortlist }: { app: any; onShortlist: (id: strin
   );
 }
 
-function ShortlistedCard({ app, onRequestUnlock, onSelectClick, onViewProfile }: {
+function ShortlistedCard({ app, onRequestUnlock, onSelectClick, onViewProfile, username }: {
   app: any;
   onRequestUnlock: (app: any) => void;
   onSelectClick: (app: any) => void;
   onViewProfile: (creatorId: string, appId: string) => void;
+  username?: string | null;
 }) {
   const isLocked = !app.isUnlocked;
 
-  /* Identity is never on the card — the shared card masks name and handle at
-     every stage, exactly like search. The existing 1-credit unlock is what
-     reveals them, on the full profile. */
+  /* Identity (full name) stays masked until the 1-credit unlock, exactly like
+     search. The @handle is shown only when passed in — White Glove brands get
+     it as a view-only perk; it does not change the unlock/select gating. */
   return (
     <ApplicantCard
       app={app}
+      username={username}
       footer={
         <div className="flex gap-2">
           {isLocked ? (
@@ -638,13 +641,27 @@ export default function BrandCampaignDetail() {
   const [tab, setTab] = useState(() => readReturnTab("paid", params?.id ?? "") ?? 0);
   const [campaign, setCampaign] = useState<any>(null);
   const [filterOpts, setFilterOpts] = useState<FilterOptions | null>(null);
+  // White Glove perk: show the creator @handle on applicants/shortlisted and a
+  // username search bar. Server enforces it too — this only drives the UI.
+  const [isWhiteGlove, setIsWhiteGlove] = useState(false);
+  const [usernameSearch, setUsernameSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    if (!brandId) return;
+    apiFetch(`/api/brand/white-glove/my-membership`).then(r => r.ok ? r.json() : null)
+      .then(d => setIsWhiteGlove(d?.active === true)).catch(() => setIsWhiteGlove(false));
+  }, [brandId, apiFetch]);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(usernameSearch), 300);
+    return () => clearTimeout(t);
+  }, [usernameSearch]);
   /* Server-side paging (50/page) plus filter/page/scroll restore on return from
      a creator profile. Filters apply across the whole applicant set, not the
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
     filters, setFilters, setPage, reload: loadApps, openProfile,
-  } = useCampaignApplicants({ kind: "paid", campaignId: id, tab, apiFetch, enabled: !!brandId });
+  } = useCampaignApplicants({ kind: "paid", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
   const [celeb, setCeleb] = useState<{ show: boolean; username: string | null; fullName: string | null }>({ show: false, username: null, fullName: null });
@@ -1038,6 +1055,19 @@ export default function BrandCampaignDetail() {
               ))}
             </div>
 
+            {/* White Glove only: username search, above the filter row, on the
+                applicants + shortlisted tabs. */}
+            {isWhiteGlove && tab !== 2 && (
+              <input
+                type="text"
+                value={usernameSearch}
+                onChange={e => setUsernameSearch(e.target.value)}
+                placeholder="Search by @username"
+                className="w-full mb-3 px-4 py-2.5 rounded-xl text-white text-sm outline-none"
+                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.12)", fontFamily: POPPINS }}
+              />
+            )}
+
             {/* Above the loading branch on purpose: the bar must not unmount
                 while a page or filter change is in flight, or the dropdown
                 disappears under the cursor mid-selection. */}
@@ -1085,16 +1115,19 @@ export default function BrandCampaignDetail() {
                   <div className="text-center py-12">
                     <Users className="w-10 h-10 mx-auto mb-3 text-white/70" />
                     <p className="text-white/70 text-sm" style={{ fontFamily: POPPINS }}>
-                      {tab === 0 ? "No pending applications yet" : "No shortlisted creators yet"}
+                      {isWhiteGlove && debouncedSearch.trim()
+                        ? "No creators match your search."
+                        : tab === 0 ? "No pending applications yet" : "No shortlisted creators yet"}
                     </p>
                   </div>
                 ) : tab === 0 ? (
-                  apps.map((app: any) => <AnonymousCard key={app.id} app={app} onShortlist={handleShortlist} />)
+                  apps.map((app: any) => <AnonymousCard key={app.id} app={app} onShortlist={handleShortlist} username={isWhiteGlove ? app.instagramHandle : undefined} />)
                 ) : (
                   apps.map((app: any) => (
                     <ShortlistedCard
                       key={app.id}
                       app={app}
+                      username={isWhiteGlove ? app.instagramHandle : undefined}
                       onRequestUnlock={a => { setUnlockPendingApp(a); setUnlockError(null); }}
                       onSelectClick={setConfirmApp}
                       onViewProfile={(creatorId, appId) => openProfile(`/home-brand/unlocked/creator/${creatorId}`, { campaignId: id, appId, appStatus: app.status, slotsFull: (campaign.slotsFilled ?? 0) >= (campaign.slotCount ?? Infinity) })}

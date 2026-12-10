@@ -17,7 +17,7 @@ export const APPLICANTS_PAGE_SIZE = 50;
 
 const STATUSES = ["PENDING", "SHORTLISTED", "SELECTED"];
 
-export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled, apiRole = "brand", statuses = STATUSES }: {
+export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled, apiRole = "brand", statuses = STATUSES, search = "" }: {
   kind: CampaignKind;
   campaignId: string;
   tab: number;
@@ -27,6 +27,9 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
   apiRole?: "brand" | "admin";
   /** Status per tab index. Defaults to the brand PENDING/SHORTLISTED/SELECTED tabs. */
   statuses?: string[];
+  /** Optional @handle substring search (White Glove campaign applicants only).
+   *  Sent as the `username` query param; the server ignores it for non-WG. */
+  search?: string;
 }) {
   const [, navigate] = useLocation();
   const scope = campaignScope(kind, campaignId, tab);
@@ -62,6 +65,15 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
     setPage(1);
   }, []);
 
+  /* A search-term change re-selects the whole set, so restart at the first page
+     (mirrors setFilters). Skip the initial run so a restored page survives. */
+  const prevSearch = useRef(search);
+  useEffect(() => {
+    if (prevSearch.current === search) return;
+    prevSearch.current = search;
+    setPage(1);
+  }, [search]);
+
   const base = kind === "paid" ? "campaigns" : "barter";
   const reqId = useRef(0);
 
@@ -73,6 +85,8 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
     qs.set("status", statuses[tab]!);
     qs.set("page", String(page));
     qs.set("limit", String(APPLICANTS_PAGE_SIZE));
+    const trimmedSearch = search.trim();
+    if (trimmedSearch) qs.set("username", trimmedSearch);
     try {
       const r = await apiFetch(`/api/${apiRole}/${base}/${campaignId}/applications?${qs}`);
       if (myReq !== reqId.current) return; // a newer request already won
@@ -93,7 +107,7 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
     } finally {
       if (myReq === reqId.current) setLoading(false);
     }
-  }, [enabled, apiFetch, base, campaignId, tab, page, filters, apiRole, statuses]);
+  }, [enabled, apiFetch, base, campaignId, tab, page, filters, apiRole, statuses, search]);
 
   /* Deliberately does NOT blank the list first. Setting apps back to null on
      every filter tweak or page turn swaps the whole tab body for a skeleton,
