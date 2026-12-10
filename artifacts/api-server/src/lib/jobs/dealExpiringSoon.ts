@@ -24,6 +24,7 @@ export async function runDealExpiringSoon(): Promise<void> {
         WHERE d."deadlineAt" IS NOT NULL
           AND d."deadlineAt" >  NOW()
           AND d."deadlineAt" <= NOW() + INTERVAL '2 days'
+          AND (d."productRequired" = false OR d."productReceivedAt" IS NOT NULL)
           AND d.status = ANY($1::text[])
           AND NOT EXISTS (
             SELECT 1 FROM "Notification" n
