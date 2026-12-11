@@ -18,7 +18,11 @@ export async function runDealExpiry(): Promise<void> {
        FROM "Deal" d
        WHERE d."deadlineAt" IS NOT NULL
          AND d."deadlineAt" < NOW()
-         AND d.status = ANY($1::text[])`,
+         AND d.status = ANY($1::text[])
+         -- A product deal's timeline only runs AFTER the product is received.
+         -- Never expire a product-required deal still in the shipping phase on a
+         -- stale pre-receipt deadline (barter sets one at confirmation).
+         AND (d."productRequired" = false OR d."productReceivedAt" IS NOT NULL)`,
       [ACTIVE_STATUSES]
     ));
     if (expired.rows.length === 0) return;

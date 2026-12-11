@@ -1295,18 +1295,22 @@ router.post("/creator/barter/:id/applications/:appId/confirm", requireCreator, a
     const barterGstCfg = await client.query(`SELECT value FROM "PlatformConfig" WHERE key='gst_rate'`);
     const barterGstRate = parseFloat(barterGstCfg.rows[0]?.value ?? "18") || 18;
     const timelineDays = parseInt(a.timelineDays as string) || 8;
-    const dealDeadline = new Date(Date.now() + timelineDays * 24 * 60 * 60 * 1000);
+    // Barter deals are always product-required: the content timeline only starts
+    // once the product is received, so leave timelineStartAt/deadlineAt NULL here
+    // (mirrors the paid/direct product-deal CASE). Product receipt sets the real
+    // deadline — setting a stale confirmation-era deadline would wrongly expire
+    // the deal mid-shipping.
     const deal = await client.query(
       `INSERT INTO "Deal" (id,"barterId","brandId","creatorId",source,status,
         "reelCount","storyCount","postCount","agreedPricePerReel","agreedPricePerStory","agreedPricePerPost",
         "totalAgreedValue","commissionRate","timelineDays","productRequired","deliveryWindowDays","escrowStatus","createdAt","gstRateLocked",
         "timelineStartAt","deadlineAt")
        VALUES (gen_random_uuid()::text,$1,$2,$3,'BARTER','IN_ESCROW',$4,$5,$6,0,0,0,0,0,$7,true,$8,'NONE',NOW(),$9,
-        NOW(),$10)
+        NULL,NULL)
        RETURNING id`,
       [a.barterId, a.brandId, creatorId,
        cType === "REEL" ? 1 : 0, cType === "STORY" ? 1 : 0, cType === "POST" ? 1 : 0,
-       timelineDays, a.deliveryWindowDays ?? null, barterGstRate, dealDeadline.toISOString()]
+       timelineDays, a.deliveryWindowDays ?? null, barterGstRate]
     );
     const dealId = deal.rows[0].id as string;
     const deliverableType = cType === "STORY" ? "STORY" : cType === "POST" ? "POST" : "REEL";
