@@ -183,6 +183,106 @@ router.patch("/admin/creators/:id/notes", async (req: Request, res: Response): P
   res.json({ ok: true });
 });
 
+// Admin edit of a creator's Instagram username and/or follower count. Works on any
+// creator regardless of status (PENDING/ACTIVE/REJECTED/SUSPENDED/BANNED). Edits the
+// LIVE columns only — pending-review columns are left untouched and status is not
+// changed. On a follower-count change the stored pricing slab (selectedSlabId) is
+// recomputed from the active FollowerSlab ranges (raw-followerCount consumers —
+// search, filters, eligibility — recompute on their own).
+const IG_HANDLE_RE = /^[A-Za-z0-9._]{1,30}$/;
+router.patch("/admin/creators/:id/profile-basics", async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params as Record<string, string>;
+  const body = (req.body ?? {}) as { instagramHandle?: unknown; followerCount?: unknown };
+
+  const hasHandle = body.instagramHandle !== undefined;
+  const hasFollowers = body.followerCount !== undefined;
+  if (!hasHandle && !hasFollowers) {
+    res.status(400).json({ error: "Provide instagramHandle and/or followerCount" }); return;
+  }
+
+  // Validate username (if provided): trim, strip a leading @, enforce IG charset.
+  let cleanHandle: string | null = null;
+  if (hasHandle) {
+    const raw = String(body.instagramHandle ?? "").trim().replace(/^@+/, "");
+    if (!raw) { res.status(400).json({ error: "Username cannot be empty" }); return; }
+    if (!IG_HANDLE_RE.test(raw)) {
+      res.status(400).json({ error: "Invalid username. Use 1–30 letters, numbers, periods or underscores." }); return;
+    }
+    cleanHandle = raw;
+  }
+
+  // Validate follower count (if provided): non-negative integer, sane upper bound.
+  let followerCount: number | null = null;
+  if (hasFollowers) {
+    const n = Number(body.followerCount);
+    if (!Number.isInteger(n) || n < 0) {
+      res.status(400).json({ error: "Follower count must be a whole number ≥ 0" }); return;
+    }
+    if (n > 1_000_000_000) {
+      res.status(400).json({ error: "Follower count is too large" }); return;
+    }
+    followerCount = n;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const existing = await client.query(`SELECT id, "followerCount" FROM "Creator" WHERE id=$1 FOR UPDATE`, [id]);
+    if (existing.rows.length === 0) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ error: "Creator not found" }); return;
+    }
+
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    const addSet = (col: string, val: unknown) => { params.push(val); sets.push(`"${col}"=$${params.length}`); };
+
+    if (cleanHandle !== null) {
+      // Uniqueness across Creator + Brand, case-insensitive, excluding self.
+      const dupe = await client.query(
+        `SELECT 1 FROM "Creator" WHERE LOWER("instagramHandle")=LOWER($1) AND id<>$2
+         UNION ALL SELECT 1 FROM "Brand" WHERE LOWER("instagramHandle")=LOWER($1) LIMIT 1`,
+        [cleanHandle, id]
+      );
+      if (dupe.rows.length > 0) {
+        await client.query("ROLLBACK");
+        res.status(400).json({ error: "This username is already linked to a Collabry account." }); return;
+      }
+      addSet("instagramHandle", cleanHandle);
+    }
+
+    if (followerCount !== null) {
+      addSet("followerCount", followerCount);
+      // Recompute the stored pricing slab from the new count (NULL if no active
+      // slab covers it). Only when the count actually changed.
+      if (Number(existing.rows[0].followerCount) !== followerCount) {
+        const slab = await client.query(
+          `SELECT id FROM "FollowerSlab"
+            WHERE "isActive"=true AND "minFollowers" <= $1
+              AND ("maxFollowers" IS NULL OR "maxFollowers" >= $1)
+            ORDER BY "minFollowers" DESC LIMIT 1`,
+          [followerCount]
+        );
+        addSet("selectedSlabId", slab.rows[0]?.id ?? null);
+      }
+    }
+
+    params.push(id);
+    await client.query(
+      `UPDATE "Creator" SET ${sets.join(",")}, "updatedAt"=NOW() WHERE id=$${params.length}`,
+      params
+    );
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    client.release();
+    throw e;
+  }
+  client.release();
+  res.json({ ok: true });
+});
+
 // Approve
 router.post("/admin/creators/:id/approve", async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as any).adminId as string;

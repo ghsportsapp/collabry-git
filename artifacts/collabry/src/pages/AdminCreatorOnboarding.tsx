@@ -67,6 +67,48 @@ export default function AdminCreatorOnboarding() {
   const [adminNote, setAdminNote] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
+  // ── Edit username / follower count modal (works on any creator, any status) ──
+  const [editCreator, setEditCreator] = useState<any | null>(null);
+  const [editHandle, setEditHandle] = useState("");
+  const [editFollowers, setEditFollowers] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const openEdit = (c: any) => {
+    setEditCreator(c);
+    setEditHandle(c.instagramHandle ?? "");
+    setEditFollowers(c.followerCount != null ? String(c.followerCount) : "");
+    setEditError("");
+  };
+
+  const saveEdit = async () => {
+    if (!editCreator) return;
+    const handle = editHandle.trim().replace(/^@+/, "");
+    if (!handle) { setEditError("Username cannot be empty"); return; }
+    if (!/^[A-Za-z0-9._]{1,30}$/.test(handle)) {
+      setEditError("Invalid username. Use 1–30 letters, numbers, periods or underscores."); return;
+    }
+    const n = Number(editFollowers);
+    if (!Number.isInteger(n) || n < 0) { setEditError("Follower count must be a whole number ≥ 0"); return; }
+    if (n > 1_000_000_000) { setEditError("Follower count is too large"); return; }
+
+    setEditSaving(true); setEditError("");
+    try {
+      const r = await adminFetch(`/api/admin/creators/${editCreator.id}/profile-basics`, {
+        method: "PATCH",
+        body: JSON.stringify({ instagramHandle: handle, followerCount: n }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setEditError(d.error ?? "Could not save changes"); return; }
+      setEditCreator(null);
+      showToast("Creator updated");
+      if (mainTab === "applications") loadApplications();
+      else { loadUsersList(); loadStatusCounts(); }
+      if (selected?.id === editCreator.id) { loadDetail(editCreator.id); setSelected((s: any) => ({ ...s, instagramHandle: handle, followerCount: n })); }
+    } catch { setEditError("Network error — please try again"); }
+    finally { setEditSaving(false); }
+  };
+
   // ── Reported Creators state ──
   const [reports, setReports] = useState<any[]>([]);
   const [reportsLoading, setReportsLoading] = useState(false);
@@ -541,6 +583,12 @@ export default function AdminCreatorOnboarding() {
         <p className="text-white/70 text-xs truncate">@{c.instagramHandle} · {c.followerCount?.toLocaleString("en-IN")}</p>
         {c.email && <p className="text-white/70 text-xs truncate">{c.email}</p>}
       </div>
+      <button
+        onClick={(e) => { e.stopPropagation(); openEdit(c); }}
+        title="Edit username & follower count"
+        className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0">
+        <Pencil className="w-3.5 h-3.5" />
+      </button>
       <div className="flex flex-col items-end gap-1 flex-shrink-0">
         <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_COLORS[c.status] ?? "bg-white/10 text-white/70"}`}>{c.status}</span>
         {rowBadges.map(b => (
@@ -920,6 +968,37 @@ export default function AdminCreatorOnboarding() {
               <button onClick={() => { setShowDeleteModal(false); setDeleteReason(""); }} className="flex-1 py-2.5 rounded-xl border border-white/15 text-white/80 text-sm">Cancel</button>
               <button onClick={handleDeleteCreator} disabled={deletingCreator} className="flex-1 py-2.5 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style={{ background: "#7f1d1d" }}>
                 {deletingCreator ? "Deleting..." : "Delete Permanently"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit username / follower count modal */}
+      {editCreator && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: "rgba(0,0,0,0.85)" }}
+          onClick={e => { if (e.target === e.currentTarget && !editSaving) setEditCreator(null); }}>
+          <div className="w-full max-w-sm rounded-2xl p-6" style={{ background: "#111118", border: "1px solid rgba(255,255,255,0.10)", fontFamily: POPPINS }}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-white font-semibold">Edit Creator</h3>
+              <button onClick={() => { if (!editSaving) setEditCreator(null); }} className="text-white/70 hover:text-white"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-white/60 text-xs mb-4 truncate">{editCreator.fullName}</p>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-white/80 text-sm mb-1.5">Instagram Username</label>
+                <input className={inputClass} value={editHandle} onChange={e => setEditHandle(e.target.value)} placeholder="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+              </div>
+              <div>
+                <label className="block text-white/80 text-sm mb-1.5">Follower Count</label>
+                <input className={inputClass} type="number" min={0} step={1} value={editFollowers} onChange={e => setEditFollowers(e.target.value)} placeholder="e.g. 12500" />
+              </div>
+              {editError && <p className="text-red-400 text-xs">{editError}</p>}
+            </div>
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => { if (!editSaving) setEditCreator(null); }} className="flex-1 py-2.5 rounded-xl border border-white/15 text-white/80 text-sm">Cancel</button>
+              <button onClick={saveEdit} disabled={editSaving} className="flex-1 py-2.5 rounded-xl text-white text-sm font-semibold disabled:opacity-50" style={{ background: "#E14F69" }}>
+                {editSaving ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </div>
