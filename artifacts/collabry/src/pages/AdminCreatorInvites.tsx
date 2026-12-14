@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Search, X, Send, Check, Trash2, History, Settings } from "lucide-react";
+import { ArrowLeft, Search, X, Send, Check, Trash2, History, Settings, ChevronDown, ChevronRight } from "lucide-react";
 import { useAdminAuth } from "@/contexts/AdminAuthContext";
 import { goBack } from "@/lib/adminReturnTo";
 
@@ -10,10 +10,14 @@ const inputClass = "w-full bg-transparent border border-white/20 rounded-lg px-3
 
 type Creator = { id: string; fullName: string | null; instagramHandle: string; followerCount: number | null; profilePhotoUrl?: string | null; hasPhone: boolean };
 type SummaryT = { sent: number; failed: number; skippedNoPhone: number; total: number };
-type HistoryRow = {
+type HistoryGroup = {
+  brandName: string; campaignName: string;
+  total: number; sent: number; skipped: number; failed: number;
+  lastSentAt: string;
+};
+type DetailRow = {
   id: string; creatorName: string | null; instagramHandle: string | null;
-  brandName: string; campaignName: string; status: string;
-  errorText: string | null; createdAt: string;
+  status: string; errorText: string | null; createdAt: string;
   adminName: string | null; adminUsername: string | null; adminEmail: string | null;
 };
 
@@ -110,20 +114,49 @@ export default function AdminCreatorInvites() {
     finally { setCfgSaving(false); }
   };
 
-  // ── History ──
-  const [history, setHistory] = useState<HistoryRow[]>([]);
-  const [histTotal, setHistTotal] = useState(0);
-  const [histPage, setHistPage] = useState(1);
-  const loadHistory = useCallback(async (page: number) => {
+  // ── History: campaign groups ──
+  const GROUP_LIMIT = 20;
+  const [groups, setGroups] = useState<HistoryGroup[]>([]);
+  const [groupTotal, setGroupTotal] = useState(0);
+  const [groupPage, setGroupPage] = useState(1);
+  const loadGroups = useCallback(async (page: number) => {
     try {
-      const r = await adminFetch(`/api/admin/creator-invites/history?page=${page}&limit=30`);
+      const r = await adminFetch(`/api/admin/creator-invites/history/groups?page=${page}&limit=${GROUP_LIMIT}`);
       const d = await r.json().catch(() => ({}));
-      if (r.ok) { setHistory(Array.isArray(d.history) ? d.history : []); setHistTotal(d.total ?? 0); }
+      if (r.ok) { setGroups(Array.isArray(d.groups) ? d.groups : []); setGroupTotal(d.total ?? 0); }
     } catch { /* ignore */ }
   }, [adminFetch]);
-  useEffect(() => { if (tab === "history") loadHistory(histPage); }, [tab, histPage, loadHistory]);
+  useEffect(() => { if (tab === "history") loadGroups(groupPage); }, [tab, groupPage, loadGroups]);
+  const groupPages = Math.min(10, Math.ceil(groupTotal / GROUP_LIMIT));
 
-  const histPages = Math.min(10, Math.ceil(histTotal / 30));
+  // ── History: drill-down detail for the expanded group ──
+  const DETAIL_LIMIT = 30;
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DetailRow[]>([]);
+  const [detailTotal, setDetailTotal] = useState(0);
+  const [detailPage, setDetailPage] = useState(1);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const groupKey = (g: HistoryGroup) => `${g.brandName}\u0000${g.campaignName}`;
+
+  const loadDetail = useCallback(async (brandName: string, campaignName: string, page: number) => {
+    setDetailLoading(true);
+    try {
+      const r = await adminFetch(
+        `/api/admin/creator-invites/history/detail?brandName=${encodeURIComponent(brandName)}&campaignName=${encodeURIComponent(campaignName)}&page=${page}&limit=${DETAIL_LIMIT}`
+      );
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) { setDetail(Array.isArray(d.detail) ? d.detail : []); setDetailTotal(d.total ?? 0); }
+    } catch { /* ignore */ }
+    finally { setDetailLoading(false); }
+  }, [adminFetch]);
+
+  const toggleGroup = (g: HistoryGroup) => {
+    const key = groupKey(g);
+    if (openKey === key) { setOpenKey(null); return; }
+    setOpenKey(key); setDetail([]); setDetailTotal(0); setDetailPage(1);
+    loadDetail(g.brandName, g.campaignName, 1);
+  };
+  const detailPages = Math.min(10, Math.ceil(detailTotal / DETAIL_LIMIT));
 
   return (
     <div className="min-h-screen" style={{ background: "#0A0A0F", fontFamily: POPPINS }}>
@@ -261,48 +294,93 @@ export default function AdminCreatorInvites() {
 
         {tab === "history" && (
           <div className="rounded-xl border border-white/10 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-white/60 text-xs border-b border-white/10">
-                    <th className="text-left px-4 py-2.5 font-medium">Creator</th>
-                    <th className="text-left px-4 py-2.5 font-medium">Brand</th>
-                    <th className="text-left px-4 py-2.5 font-medium">Campaign</th>
-                    <th className="text-left px-4 py-2.5 font-medium">Status</th>
-                    <th className="text-left px-4 py-2.5 font-medium">Admin</th>
-                    <th className="text-left px-4 py-2.5 font-medium">When</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.length === 0 ? (
-                    <tr><td colSpan={6} className="text-white/40 text-center py-10">No invites sent yet.</td></tr>
-                  ) : history.map(h => (
-                    <tr key={h.id} className="border-b border-white/5">
-                      <td className="px-4 py-2.5 text-white/90">
-                        <div className="truncate max-w-[160px]">{h.creatorName || "—"}</div>
-                        <div className="text-white/50 text-xs truncate max-w-[160px]">@{h.instagramHandle}</div>
-                      </td>
-                      <td className="px-4 py-2.5 text-white/80 truncate max-w-[140px]">{h.brandName}</td>
-                      <td className="px-4 py-2.5 text-white/80 truncate max-w-[140px]">{h.campaignName}</td>
-                      <td className="px-4 py-2.5">
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_STYLE[h.status] ?? "bg-white/10 text-white/70"}`}>
-                          {h.status === "SKIPPED_NO_PHONE" ? "No phone" : h.status === "SENT" ? "Sent" : "Failed"}
-                        </span>
-                        {h.status === "FAILED" && h.errorText && <span className="block text-red-400/60 text-[10px] mt-0.5 truncate max-w-[160px]" title={h.errorText}>{h.errorText}</span>}
-                      </td>
-                      <td className="px-4 py-2.5 text-white/60 text-xs truncate max-w-[120px]">{h.adminName || h.adminUsername || h.adminEmail || "—"}</td>
-                      <td className="px-4 py-2.5 text-white/60 text-xs whitespace-nowrap">{new Date(h.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {histPages > 1 && (
+            {groups.length === 0 ? (
+              <p className="text-white/40 text-sm text-center py-12">No invites sent yet.</p>
+            ) : groups.map(g => {
+              const key = groupKey(g);
+              const isOpen = openKey === key;
+              return (
+                <div key={key} className="border-b border-white/5 last:border-b-0">
+                  {/* Group row */}
+                  <button onClick={() => toggleGroup(g)}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/5 transition-colors"
+                    style={{ background: isOpen ? "rgba(225,79,105,0.06)" : "transparent" }}>
+                    {isOpen ? <ChevronDown className="w-4 h-4 text-white/60 flex-shrink-0" /> : <ChevronRight className="w-4 h-4 text-white/60 flex-shrink-0" />}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-white text-sm font-medium truncate">
+                        {g.brandName} <span className="text-white/40">·</span> {g.campaignName}
+                        <span className="text-white/60 font-normal"> · {g.total} creator{g.total === 1 ? "" : "s"}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">{g.sent} sent</span>
+                        {g.skipped > 0 && <span className="text-[11px] px-2 py-0.5 rounded-full bg-yellow-400/20 text-yellow-300">{g.skipped} no phone</span>}
+                        {g.failed > 0 && <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-400">{g.failed} failed</span>}
+                      </div>
+                    </div>
+                    <span className="text-white/50 text-xs whitespace-nowrap flex-shrink-0 self-start mt-0.5">
+                      {new Date(g.lastSentAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                    </span>
+                  </button>
+
+                  {/* Drill-down detail */}
+                  {isOpen && (
+                    <div className="bg-black/20 border-t border-white/5">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="text-white/50 text-xs border-b border-white/10">
+                              <th className="text-left px-4 py-2 font-medium">Creator</th>
+                              <th className="text-left px-4 py-2 font-medium">Status</th>
+                              <th className="text-left px-4 py-2 font-medium">Admin</th>
+                              <th className="text-left px-4 py-2 font-medium">When</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {detailLoading ? (
+                              <tr><td colSpan={4} className="text-white/40 text-center py-6">Loading…</td></tr>
+                            ) : detail.length === 0 ? (
+                              <tr><td colSpan={4} className="text-white/40 text-center py-6">No rows.</td></tr>
+                            ) : detail.map(d => (
+                              <tr key={d.id} className="border-b border-white/5">
+                                <td className="px-4 py-2 text-white/90">
+                                  <div className="truncate max-w-[180px]">{d.creatorName || "—"}</div>
+                                  <div className="text-white/50 text-xs truncate max-w-[180px]">@{d.instagramHandle}</div>
+                                </td>
+                                <td className="px-4 py-2">
+                                  <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_STYLE[d.status] ?? "bg-white/10 text-white/70"}`}>
+                                    {d.status === "SKIPPED_NO_PHONE" ? "No phone" : d.status === "SENT" ? "Sent" : "Failed"}
+                                  </span>
+                                  {d.status === "FAILED" && d.errorText && <span className="block text-red-400/60 text-[10px] mt-0.5 truncate max-w-[180px]" title={d.errorText}>{d.errorText}</span>}
+                                </td>
+                                <td className="px-4 py-2 text-white/60 text-xs truncate max-w-[120px]">{d.adminName || d.adminUsername || d.adminEmail || "—"}</td>
+                                <td className="px-4 py-2 text-white/60 text-xs whitespace-nowrap">{new Date(d.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {detailPages > 1 && (
+                        <div className="flex items-center justify-center gap-1 py-2.5 border-t border-white/10">
+                          {Array.from({ length: detailPages }, (_, i) => i + 1).map(pg => (
+                            <button key={pg} onClick={() => { setDetailPage(pg); loadDetail(g.brandName, g.campaignName, pg); }}
+                              className="w-7 h-7 rounded-lg text-xs font-medium"
+                              style={{ background: detailPage === pg ? PINK : "rgba(255,255,255,0.06)", color: detailPage === pg ? "white" : "rgba(255,255,255,0.70)" }}>
+                              {pg}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {groupPages > 1 && (
               <div className="flex items-center justify-center gap-1 py-3 border-t border-white/10">
-                {Array.from({ length: histPages }, (_, i) => i + 1).map(pg => (
-                  <button key={pg} onClick={() => setHistPage(pg)}
+                {Array.from({ length: groupPages }, (_, i) => i + 1).map(pg => (
+                  <button key={pg} onClick={() => { setGroupPage(pg); setOpenKey(null); }}
                     className="w-8 h-8 rounded-lg text-xs font-medium"
-                    style={{ background: histPage === pg ? PINK : "rgba(255,255,255,0.06)", color: histPage === pg ? "white" : "rgba(255,255,255,0.70)" }}>
+                    style={{ background: groupPage === pg ? PINK : "rgba(255,255,255,0.06)", color: groupPage === pg ? "white" : "rgba(255,255,255,0.70)" }}>
                     {pg}
                   </button>
                 ))}

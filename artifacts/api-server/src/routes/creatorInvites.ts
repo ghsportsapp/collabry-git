@@ -172,4 +172,60 @@ router.get("/admin/creator-invites/history", async (req: Request, res: Response)
   res.json({ history: rowsR.rows, total: parseInt(countR.rows[0].count, 10), page });
 });
 
+// ─── History grouped by brand + campaign (newest activity first, paginated) ─────
+router.get("/admin/creator-invites/history/groups", async (req: Request, res: Response): Promise<void> => {
+  const page = Math.max(1, parseInt(String(req.query["page"] ?? "1"), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] ?? "20"), 10) || 20));
+  const offset = (page - 1) * limit;
+
+  const [rowsR, countR] = await Promise.all([
+    pool.query(
+      `SELECT "brandName", "campaignName",
+              COUNT(*)::int AS total,
+              SUM(CASE WHEN status='SENT' THEN 1 ELSE 0 END)::int AS sent,
+              SUM(CASE WHEN status='SKIPPED_NO_PHONE' THEN 1 ELSE 0 END)::int AS skipped,
+              SUM(CASE WHEN status='FAILED' THEN 1 ELSE 0 END)::int AS failed,
+              MAX("createdAt") AS "lastSentAt"
+         FROM "CreatorInviteLog"
+        GROUP BY "brandName", "campaignName"
+        ORDER BY "lastSentAt" DESC
+        LIMIT $1 OFFSET $2`,
+      [limit, offset]
+    ),
+    pool.query(`SELECT COUNT(*)::int AS count FROM (SELECT 1 FROM "CreatorInviteLog" GROUP BY "brandName","campaignName") g`),
+  ]);
+
+  res.json({ groups: rowsR.rows, total: countR.rows[0].count, page });
+});
+
+// ─── Drill-down: rows for one exact brand + campaign (newest-first, paginated) ──
+router.get("/admin/creator-invites/history/detail", async (req: Request, res: Response): Promise<void> => {
+  const brandName = String(req.query["brandName"] ?? "");
+  const campaignName = String(req.query["campaignName"] ?? "");
+  const page = Math.max(1, parseInt(String(req.query["page"] ?? "1"), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] ?? "30"), 10) || 30));
+  const offset = (page - 1) * limit;
+
+  if (!brandName || !campaignName) { res.json({ detail: [], total: 0, page }); return; }
+
+  const [rowsR, countR] = await Promise.all([
+    pool.query(
+      `SELECT l.id, l."creatorName", l."instagramHandle", l.status, l."errorText", l."createdAt",
+              a.name AS "adminName", a.username AS "adminUsername", a.email AS "adminEmail"
+         FROM "CreatorInviteLog" l
+         LEFT JOIN "Admin" a ON a.id = l."adminId"
+        WHERE l."brandName" = $1 AND l."campaignName" = $2
+        ORDER BY l."createdAt" DESC
+        LIMIT $3 OFFSET $4`,
+      [brandName, campaignName, limit, offset]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS count FROM "CreatorInviteLog" WHERE "brandName" = $1 AND "campaignName" = $2`,
+      [brandName, campaignName]
+    ),
+  ]);
+
+  res.json({ detail: rowsR.rows, total: countR.rows[0].count, page });
+});
+
 export default router;
