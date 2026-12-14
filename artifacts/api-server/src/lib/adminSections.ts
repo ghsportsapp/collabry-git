@@ -25,6 +25,7 @@ export const ADMIN_SECTION_KEYS = [
   "advertisement",
   "legal",
   "creator-onboarding",
+  "creator-invites",
   "pricing",
   "campaign-management",
   "deal-management",
@@ -79,6 +80,7 @@ export const SECTION_ROUTE_GROUPS: Record<AdminSectionKey, string[]> = {
     "/admin/audience-fields",
     "/admin/signup-config/audience-fields",
   ],
+  "creator-invites": ["/admin/creator-invites"],
   "pricing": ["/admin/slabs", "/admin/slab-messages"],
   "campaign-management": ["/admin/campaigns", "/admin/barter", "/admin/campaign-settings"],
   "deal-management": [

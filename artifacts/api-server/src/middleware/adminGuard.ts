@@ -57,6 +57,8 @@ const SECTION_PREFIXES: Array<{ prefix: string; sections: string[] }> = [
   { prefix: "/admin/kyc-requests", sections: ["creator-onboarding"] },
   { prefix: "/admin/audience-fields", sections: ["creator-onboarding"] },
   { prefix: "/admin/signup-config", sections: ["creator-onboarding"] },
+  // creator-invites (bulk WhatsApp invites to creators)
+  { prefix: "/admin/creator-invites", sections: ["creator-invites"] },
   // brand-onboarding
   { prefix: "/admin/brands", sections: ["brand-onboarding"] },
   { prefix: "/admin/brand-signup-fields", sections: ["brand-onboarding"] },

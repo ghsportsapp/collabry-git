@@ -20,6 +20,7 @@ const SECTIONS: Array<{ key: string; label: string }> = [
   { key: "advertisement", label: "Advertisement" },
   { key: "legal", label: "Legal Pages" },
   { key: "creator-onboarding", label: "Creator Onboarding" },
+  { key: "creator-invites", label: "Creator Invites" },
   { key: "pricing", label: "Pricing & Slabs" },
   { key: "campaign-management", label: "Campaign Management" },
   { key: "deal-management", label: "Deal Management" },

@@ -19,6 +19,7 @@ import { ensureExtensionTable } from "./routes/dealExtensions";
 import { ensureWhiteGloveTable } from "./routes/whiteGlove";
 import { ensureAdvertisePurchaseTable } from "./routes/advertisePurchase";
 import { ensureLeadTable } from "./routes/leads";
+import { ensureCreatorInviteLogTable } from "./routes/creatorInvites";
 import { isWhatsAppEnabled } from "./lib/aisensy";
 
 // Last-resort safety nets: a stray rejection or thrown error from a background
@@ -303,6 +304,13 @@ async function bootstrap() {
     logger.info("ensureLeadTable complete");
   } catch (e) {
     logger.error({ err: e }, "ensureLeadTable failed — continuing");
+  }
+
+  try {
+    await ensureCreatorInviteLogTable();
+    logger.info("ensureCreatorInviteLogTable complete");
+  } catch (e) {
+    logger.error({ err: e }, "ensureCreatorInviteLogTable failed — continuing");
   }
 
   try {

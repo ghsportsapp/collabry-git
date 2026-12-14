@@ -25,6 +25,7 @@ const AdminCreditsManagement = lazy(() => import("@/pages/AdminCreditsManagement
 const AdminCategories = lazy(() => import("@/pages/AdminCategories"));
 const AdminLegalPages = lazy(() => import("@/pages/AdminLegalPages"));
 const AdminCreatorOnboarding = lazy(() => import("@/pages/AdminCreatorOnboarding"));
+const AdminCreatorInvites = lazy(() => import("@/pages/AdminCreatorInvites"));
 const AdminPricing = lazy(() => import("@/pages/AdminPricing"));
 const TermsAndConditions = lazy(() => import("@/pages/TermsAndConditions"));
 const PrivacyPolicy = lazy(() => import("@/pages/PrivacyPolicy"));
@@ -157,6 +158,7 @@ function Router() {
       <AR path="/admin-collabryangad/categories" component={AdminCategories} section="categories" />
       <AR path="/admin-collabryangad/legal" component={AdminLegalPages} section="legal" />
       <AR path="/admin-collabryangad/creator-onboarding" component={AdminCreatorOnboarding} section="creator-onboarding" />
+      <AR path="/admin-collabryangad/creator-invites" component={AdminCreatorInvites} section="creator-invites" />
       <AR path="/admin-collabryangad/pricing" component={AdminPricing} section="pricing" />
       <AR path="/admin-collabryangad/matchmaking" component={AdminMatchmaking} section="matchmaking" />
       <AR path="/admin-collabryangad/campaign-management" component={AdminCampaignManagement as any} section="campaign-management" />
