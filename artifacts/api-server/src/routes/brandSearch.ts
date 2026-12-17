@@ -105,7 +105,7 @@ async function readConfigNumber(key: string, fallback: number): Promise<number> 
 const filterOptionsHandler = async (_req: Request, res: Response): Promise<void> => {
   res.set("Cache-Control", "no-store");
   const [slabsRes, catRes, audienceAges, audienceLocations, minTimeline, commission, personalFieldsRow] = await Promise.all([
-    pool.query(`SELECT id, label, "minFollowers", "maxFollowers" FROM "FollowerSlab" WHERE "isActive"=true ORDER BY "minFollowers" ASC`),
+    pool.query(`SELECT id, label, "minFollowers", "maxFollowers", "recReelMax" FROM "FollowerSlab" WHERE "isActive"=true ORDER BY "minFollowers" ASC`),
     pool.query(`SELECT id, name FROM "Category" ORDER BY name ASC`),
     readConfigJson("creator_audience_age_groups"),
     readConfigJson("creator_audience_locations"),
@@ -134,12 +134,24 @@ const filterOptionsHandler = async (_req: Request, res: Response): Promise<void>
     { label: "45+", min: 45, max: 999 },
   ];
 
+  // Budget-per-reel ladder for the search page: each active slab's reel-price
+  // ceiling (recReelMax), ascending & deduped, with the lowest (starter) dropped.
+  // Sourced live so it always tracks admin slab edits — never hardcoded.
+  const reelBudgetOptions = Array.from(
+    new Set(
+      slabsRes.rows
+        .map(s => parseFloat(s.recReelMax))
+        .filter(n => Number.isFinite(n) && n > 0)
+    )
+  ).sort((a, b) => a - b).slice(1);
+
   res.json({
     slabs: slabsRes.rows.map(s => ({
       id: s.id, label: s.label,
       minFollowers: s.minFollowers as number,
       maxFollowers: s.maxFollowers as number | null,
     })),
+    reelBudgetOptions,
     categories: catRes.rows,
     creatorAges: creatorAgeBuckets,
     creatorGenders: ["Male", "Female", "Other"],
@@ -271,6 +283,14 @@ router.get("/brand/search/creators-all", requireBrand, async (req: Request, res:
   if (cCityList.length > 0) {
     const conds = cCityList.map(ct => { filterParams.push(ct); return `c."city" = $${filterParams.length}`; });
     where.push(`(${conds.join(" OR ")})`);
+  }
+
+  // Budget per reel: match creators whose reel-price FLOOR is within budget.
+  // Guard reelPriceMin > 0 so any legacy unpriced/zero creator is excluded.
+  const maxReelBudget = parseFloat(req.query["maxReelBudget"] as string);
+  if (!isNaN(maxReelBudget) && maxReelBudget > 0) {
+    filterParams.push(maxReelBudget);
+    where.push(`(c."reelPriceMin" > 0 AND c."reelPriceMin" <= $${filterParams.length})`);
   }
 
   let orderBy = `c."followerCount" DESC`;

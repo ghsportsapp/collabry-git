@@ -21,6 +21,7 @@ interface Category { id: string; name: string; }
 interface AgeBucket { label: string; min: number; max: number; }
 interface FilterOptions {
   slabs: Slab[];
+  reelBudgetOptions?: number[];
   categories: Category[];
   creatorAges: AgeBucket[];
   creatorContentTypes: string[];
@@ -50,10 +51,12 @@ interface Filters {
   creatorGenders: string[];
   audienceAges: string[]; audienceLocations: string[];
   creatorStates: string[];
+  budgetMax: number | null;
 }
 const EMPTY_FILTERS: Filters = {
   slabIds: [], categoryIds: [], creatorAges: [],
   creatorGenders: [], audienceAges: [], audienceLocations: [], creatorStates: [],
+  budgetMax: null,
 };
 
 function formatFollowers(n: number): string {
@@ -138,6 +141,7 @@ export default function BrandSearch() {
     filters.audienceAges.forEach(a => p.append("audienceAge", a));
     filters.audienceLocations.forEach(l => p.append("audienceLocation", l));
     filters.creatorStates.forEach(st => p.append("creatorState", st));
+    if (filters.budgetMax !== null) p.set("maxReelBudget", String(filters.budgetMax));
     return p.toString();
   }, [page, filters]);
 
@@ -246,7 +250,8 @@ export default function BrandSearch() {
   const activeFilterCount = useMemo(() =>
     filters.slabIds.length + filters.categoryIds.length + filters.creatorAges.length +
     filters.creatorGenders.length +
-    filters.audienceAges.length + filters.audienceLocations.length + filters.creatorStates.length,
+    filters.audienceAges.length + filters.audienceLocations.length + filters.creatorStates.length +
+    (filters.budgetMax !== null ? 1 : 0),
     [filters]
   );
 
@@ -301,11 +306,13 @@ export default function BrandSearch() {
     if (key === "audienceAge") return filters.audienceAges.length === 0 ? null : filters.audienceAges.length === 1 ? filters.audienceAges[0] : `${filters.audienceAges.length} selected`;
     if (key === "audienceLocation") return filters.audienceLocations.length === 0 ? null : filters.audienceLocations.length === 1 ? filters.audienceLocations[0] : `${filters.audienceLocations.length} selected`;
     if (key === "creatorState") return filters.creatorStates.length === 0 ? null : filters.creatorStates.length === 1 ? filters.creatorStates[0] : `${filters.creatorStates.length} selected`;
+    if (key === "budget") return filters.budgetMax !== null ? `≤ ₹${filters.budgetMax.toLocaleString("en-IN")}` : null;
     return null;
   }
 
   const PILL_DEFS = [
     { key: "followers",        label: "Followers",               icon: <Users size={13} color={PINK} /> },
+    { key: "budget",           label: "Budget per Reel",         icon: <Film size={13} color={PINK} /> },
     { key: "category",         label: "Category of Content",     icon: <BarChart2 size={13} color={PINK} /> },
     { key: "creatorAge",       label: "Creator's Age",           icon: <Calendar size={13} color={PINK} /> },
     { key: "creatorGender",    label: "Creator's Gender",        icon: <UserCheck size={13} color={PINK} /> },
@@ -320,6 +327,12 @@ export default function BrandSearch() {
         options={opts?.slabs.map(s => ({ value: s.id, label: `${s.label} (${formatFollowers(s.minFollowers)}${s.maxFollowers ? `–${formatFollowers(s.maxFollowers)}` : "+"})` })) ?? []}
         values={filters.slabIds}
         onToggle={v => { setFilters(f => ({ ...f, slabIds: toggle(f.slabIds, v) })); setPage(1); }} />
+    );
+    if (key === "budget") return (
+      <SinglePicker
+        options={(opts?.reelBudgetOptions ?? []).map(v => ({ value: String(v), label: `≤ ₹${v.toLocaleString("en-IN")}` }))}
+        value={filters.budgetMax !== null ? String(filters.budgetMax) : null}
+        onChange={v => { setFilters(f => ({ ...f, budgetMax: v === null ? null : Number(v) })); setPage(1); }} />
     );
     if (key === "category") return (
       <MultiPicker
@@ -364,6 +377,7 @@ export default function BrandSearch() {
     return PILL_DEFS.map(pd => {
       const active = pd.key === "followers"
         ? filters.slabIds.length > 0
+        : pd.key === "budget" ? filters.budgetMax !== null
         : pd.key === "category" ? filters.categoryIds.length > 0
         : pd.key === "creatorAge" ? filters.creatorAges.length > 0
         : pd.key === "creatorGender" ? filters.creatorGenders.length > 0
