@@ -74,6 +74,41 @@ router.get("/admin/creator-invites/search", async (req: Request, res: Response):
   res.json({ creators: result.rows });
 });
 
+// ─── Match a list of usernames to ACTIVE creators (for CSV bulk-select) ─────────
+router.post("/admin/creator-invites/match-usernames", async (req: Request, res: Response): Promise<void> => {
+  const raw = Array.isArray((req.body ?? {}).usernames) ? ((req.body as any).usernames as unknown[]) : [];
+
+  // Normalize: trim, strip a leading @, lowercase; drop blanks; dedupe (preserve order).
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const u of raw) {
+    if (typeof u !== "string") continue;
+    const n = u.trim().replace(/^@+/, "").toLowerCase();
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    normalized.push(n);
+  }
+
+  if (normalized.length === 0) { res.json({ matched: [], notFound: [] }); return; }
+  if (normalized.length > 1000) { res.status(400).json({ error: "Too many usernames (max 1000 per upload)." }); return; }
+
+  // Match ACTIVE creators case-insensitively on instagramHandle (same scope as search).
+  const result = await pool.query(
+    `SELECT id, "fullName", "instagramHandle",
+            ("phone" IS NOT NULL
+              AND length(regexp_replace("phone", '\\D', '', 'g')) >= 10) AS "hasPhone"
+       FROM "Creator"
+      WHERE status='ACTIVE' AND lower("instagramHandle") = ANY($1::text[])`,
+    [normalized]
+  );
+
+  const matched = result.rows;
+  const foundHandles = new Set<string>(matched.map((r: any) => String(r.instagramHandle).toLowerCase()));
+  const notFound = normalized.filter((n) => !foundHandles.has(n));
+
+  res.json({ matched, notFound });
+});
+
 // ─── Bulk send WhatsApp invites ─────────────────────────────────────────────────
 router.post("/admin/creator-invites/send", async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as any).adminId as string;

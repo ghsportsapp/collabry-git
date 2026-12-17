@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Search, X, Send, Check, Trash2, History, Settings, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, Search, X, Send, Check, Trash2, History, Settings, ChevronDown, ChevronRight, Upload } from "lucide-react";
 import { useAdminAuth } from "@/contexts/AdminAuthContext";
 import { goBack } from "@/lib/adminReturnTo";
 
@@ -60,6 +60,65 @@ export default function AdminCreatorInvites() {
     return next;
   });
   const clearSelection = () => setSelected({});
+
+  // ── CSV upload → match usernames → merge into selection ──
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvResult, setCsvResult] = useState<{ matched: number; notFound: string[]; noPhone: number } | null>(null);
+  const [showNotFound, setShowNotFound] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parseCsvUsernames = (text: string): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      // Single-column CSV: take the first cell, strip surrounding quotes.
+      let cell = (lines[i].split(",")[0] ?? "").trim().replace(/^"|"$/g, "").trim();
+      cell = cell.replace(/^@+/, "").trim();
+      if (!cell) continue;
+      // Skip a likely header row (first non-blank cell that isn't a plausible username).
+      if (i === 0 && !/^[A-Za-z0-9._]+$/.test(cell)) continue;
+      const key = cell.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cell);
+    }
+    return out;
+  };
+
+  const handleCsvFile = async (file: File | null) => {
+    if (!file) return;
+    setCsvBusy(true); setCsvResult(null); setShowNotFound(false);
+    try {
+      const text = await file.text();
+      const usernames = parseCsvUsernames(text);
+      if (usernames.length === 0) { showToast("No usernames found in that file", false); return; }
+      if (usernames.length > 1000) { showToast("Too many usernames (max 1000 per upload)", false); return; }
+
+      const r = await adminFetch(`/api/admin/creator-invites/match-usernames`, {
+        method: "POST",
+        body: JSON.stringify({ usernames }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { showToast(d.error ?? "Could not match usernames", false); return; }
+
+      const matched: Creator[] = Array.isArray(d.matched)
+        ? d.matched.map((m: any) => ({ id: m.id, fullName: m.fullName ?? null, instagramHandle: m.instagramHandle, followerCount: null, hasPhone: !!m.hasPhone }))
+        : [];
+      const notFound: string[] = Array.isArray(d.notFound) ? d.notFound : [];
+
+      // Merge matched into the existing tray, dedupe by id.
+      setSelected(prev => {
+        const next = { ...prev };
+        for (const c of matched) next[c.id] = c;
+        return next;
+      });
+
+      setCsvResult({ matched: matched.length, notFound, noPhone: matched.filter(c => !c.hasPhone).length });
+      showToast(`${matched.length} creator${matched.length === 1 ? "" : "s"} added from CSV`);
+    } catch { showToast("Could not read that file", false); }
+    finally { setCsvBusy(false); }
+  };
 
   // ── Brand / campaign names ──
   const [brandName, setBrandName] = useState("");
@@ -198,6 +257,43 @@ export default function AdminCreatorInvites() {
                   {searching ? "…" : "Search"}
                 </button>
               </div>
+
+              {/* CSV upload (client-side parse → match) */}
+              <div className="mb-3">
+                <input ref={csvInputRef} type="file" accept=".csv,text/csv,text/plain" className="hidden"
+                  onChange={e => { const f = e.target.files?.[0] ?? null; handleCsvFile(f); e.target.value = ""; }} />
+                <button onClick={() => csvInputRef.current?.click()} disabled={csvBusy}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium border border-dashed border-white/25 text-white/80 hover:border-white/40 hover:text-white disabled:opacity-50 transition-all">
+                  <Upload className="w-4 h-4" /> {csvBusy ? "Matching…" : "Upload CSV of usernames"}
+                </button>
+                <p className="text-white/40 text-[11px] mt-1.5">Single column of usernames (one per line). Matched ACTIVE creators are added to your selection; parsed in your browser — the file is not uploaded.</p>
+
+                {csvResult && (
+                  <div className="mt-2 rounded-lg border border-white/10 p-3 text-xs">
+                    <p className="text-white/80">
+                      <span className="text-green-400 font-semibold">{csvResult.matched}</span> matched ·{" "}
+                      <span className="text-white/70 font-semibold">{csvResult.notFound.length}</span> not found ·{" "}
+                      <span className="text-yellow-300 font-semibold">{csvResult.noPhone}</span> no phone
+                    </p>
+                    {csvResult.notFound.length > 0 && (
+                      <>
+                        <button onClick={() => setShowNotFound(v => !v)} className="mt-1.5 flex items-center gap-1 text-white/60 hover:text-white">
+                          {showNotFound ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          {showNotFound ? "Hide" : "Show"} not-found usernames
+                        </button>
+                        {showNotFound && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                            {csvResult.notFound.map(u => (
+                              <span key={u} className="px-2 py-0.5 rounded-full bg-white/10 text-white/60 text-[11px]">@{u}</span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="rounded-xl border border-white/10 overflow-hidden">
                 {results.length === 0 ? (
                   <p className="text-white/40 text-sm text-center py-10">Search a username to find ACTIVE creators.</p>
@@ -273,6 +369,12 @@ export default function AdminCreatorInvites() {
                   </div>
                 )}
               </div>
+
+              {selectedList.length > 50 && (
+                <p className="text-white/50 text-[11px] -mb-1">
+                  Sending runs sequentially (~200ms per message), so {selectedList.length} invites may take about {Math.ceil(selectedList.length * 0.2)}s.
+                </p>
+              )}
 
               <button onClick={doSend} disabled={!canSend}
                 className="w-full py-3 rounded-xl text-white font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
