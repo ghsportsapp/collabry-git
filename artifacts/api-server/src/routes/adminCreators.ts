@@ -11,7 +11,7 @@ const router: IRouter = Router();
 const EXPORT_COLUMNS = [
   "Name", "Instagram Username", "Followers", "Mobile", "Email",
   "Reel Price", "Story Price", "Post Price", "State", "City", "Languages", "Categories", "Gender",
-  "Date Joined",
+  "Date Joined", "Rejection Reason",
 ];
 
 // Status counts
@@ -92,7 +92,10 @@ router.get("/admin/creators/export", requireAdminSecret, async (req: Request, re
             /* Nullable free text on Creator — emitted as stored, with an unset
                gender (NULL) falling through csvCell to an empty cell. */
             c.gender,
-            c."createdAt"
+            c."createdAt",
+            /* Populated at reject time (required); NULL for non-rejected creators
+               → an empty cell via csvCell. */
+            c."rejectionReason"
      FROM "Creator" c
      WHERE c.status = $1
      ORDER BY c."createdAt" DESC`,
@@ -122,6 +125,7 @@ router.get("/admin/creators/export", requireAdminSecret, async (req: Request, re
         r.categories,
         r.gender,
         dateJoined,
+        r.rejectionReason,
       ].map(csvCell).join(",");
     }),
   ];
