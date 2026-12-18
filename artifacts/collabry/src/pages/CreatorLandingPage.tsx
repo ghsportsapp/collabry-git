@@ -8,6 +8,7 @@ import HowItWorks from "@/components/landing/HowItWorks";
 import CollabModes from "@/components/landing/CollabModes";
 import ComparisonTable from "@/components/landing/ComparisonTable";
 import LandingPageVideoSection from "@/components/landing/LandingPageVideoSection";
+import LogoTicker from "@/components/landing/LogoTicker";
 import Footer from "@/components/landing/Footer";
 
 const PINK = "#E14F69";
@@ -325,6 +326,8 @@ export default function CreatorLandingPage() {
             </h2>
           }
         />
+
+        <LogoTicker />
 
         <div className="fade-in-section">
           <HeroSection c={c} showCta={banners.length === 0} hideHeadingOnDesktop={heroOverlayActive} />

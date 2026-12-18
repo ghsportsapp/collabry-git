@@ -34,6 +34,7 @@ export const ADMIN_SECTION_KEYS = [
   "landing-videos",
   "chatbot",
   "success-story",
+  "logo-ticker",
   "onboarding-tour",
   "leads",
 ] as const;
@@ -100,6 +101,7 @@ export const SECTION_ROUTE_GROUPS: Record<AdminSectionKey, string[]> = {
   "landing-videos": ["/admin/landing-videos"],
   "chatbot": ["/admin/chatbot"],
   "success-story": ["/admin/success-stories", "/admin/success-stats"],
+  "logo-ticker": ["/admin/brand-logos"],
   "onboarding-tour": ["/admin/onboarding-tour"],
   "leads": ["/admin/leads"],
 };

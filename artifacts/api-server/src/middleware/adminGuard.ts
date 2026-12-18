@@ -103,6 +103,8 @@ const SECTION_PREFIXES: Array<{ prefix: string; sections: string[] }> = [
   // success-story (showcase stories + the 4 stats)
   { prefix: "/admin/success-stories", sections: ["success-story"] },
   { prefix: "/admin/success-stats", sections: ["success-story"] },
+  // logo-ticker (brand-logo marquee on the public landing pages)
+  { prefix: "/admin/brand-logos", sections: ["logo-ticker"] },
   // onboarding-tour (6-step brand product tour content)
   { prefix: "/admin/onboarding-tour", sections: ["onboarding-tour"] },
   // leads (brand-landing lead capture)

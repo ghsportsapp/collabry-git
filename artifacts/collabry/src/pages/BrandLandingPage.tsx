@@ -8,6 +8,7 @@ import HowItWorks from "@/components/landing/HowItWorks";
 import CollabModes from "@/components/landing/CollabModes";
 import ComparisonTable from "@/components/landing/ComparisonTable";
 import LandingPageVideoSection from "@/components/landing/LandingPageVideoSection";
+import LogoTicker from "@/components/landing/LogoTicker";
 import Footer from "@/components/landing/Footer";
 import LeadCapturePopup from "@/components/LeadCapturePopup";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
@@ -319,6 +320,8 @@ export default function BrandLandingPage() {
             </h2>
           }
         />
+
+        <LogoTicker />
 
         <div className="fade-in-section">
           <HeroSection c={c} showCta={banners.length === 0} hideHeadingOnDesktop={heroOverlayActive} />

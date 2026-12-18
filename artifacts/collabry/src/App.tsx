@@ -63,6 +63,7 @@ const AdminCampaignManagement = lazy(() => import("@/pages/AdminCampaignManageme
 const AdminDealManagement = lazy(() => import("@/pages/AdminDealManagement"));
 const AdminDealsSent = lazy(() => import("@/pages/AdminDealsSent"));
 const AdminSuccessStories = lazy(() => import("@/pages/AdminSuccessStories"));
+const AdminBrandLogos = lazy(() => import("@/pages/AdminBrandLogos"));
 const AdminDeals = lazy(() => import("@/pages/AdminDeals"));
 const CreatorSignup = lazy(() => import("@/pages/CreatorSignup"));
 const CreatorLogin = lazy(() => import("@/pages/CreatorLogin"));
@@ -166,6 +167,7 @@ function Router() {
       <AR path="/admin-collabryangad/deals" component={AdminDeals} section="deal-management" />
       <AR path="/admin-collabryangad/deals-sent" component={AdminDealsSent as any} section="deals-sent" />
       <AR path="/admin-collabryangad/success-stories" component={AdminSuccessStories as any} section="success-story" />
+      <AR path="/admin-collabryangad/brand-logos" component={AdminBrandLogos as any} section="logo-ticker" />
       <AR path="/admin-collabryangad/campaigns" component={AdminCampaignsPage as any} section="campaign-management" />
       <AR path="/admin-collabryangad/barter" component={AdminBarterPage as any} section="campaign-management" />
       <AR path="/admin-collabryangad/platform-settings" component={AdminPlatformSettings} section="super" />

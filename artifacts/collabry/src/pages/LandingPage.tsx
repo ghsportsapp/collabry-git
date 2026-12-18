@@ -6,6 +6,7 @@ import HowItWorks from "@/components/landing/HowItWorks";
 import CollabModes from "@/components/landing/CollabModes";
 import ComparisonTable from "@/components/landing/ComparisonTable";
 import LandingPageVideoSection from "@/components/landing/LandingPageVideoSection";
+import LogoTicker from "@/components/landing/LogoTicker";
 import Footer from "@/components/landing/Footer";
 import { useLandingContent } from "@/hooks/useLandingContent";
 
@@ -93,6 +94,10 @@ export default function LandingPage() {
 
         <div className="fade-in-section">
           <ExploreButtons content={content} />
+        </div>
+
+        <div className="fade-in-section">
+          <LogoTicker className="py-8" />
         </div>
 
         <div id="how-it-works" className="fade-in-section">

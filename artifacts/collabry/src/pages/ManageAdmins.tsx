@@ -29,6 +29,7 @@ const SECTIONS: Array<{ key: string; label: string }> = [
   { key: "landing-videos", label: "Videos" },
   { key: "chatbot", label: "Chatbot" },
   { key: "success-story", label: "Success Story" },
+  { key: "logo-ticker", label: "Logo Ticker" },
   { key: "onboarding-tour", label: "Onboarding Tour" },
   { key: "leads", label: "Leads" },
 ];
