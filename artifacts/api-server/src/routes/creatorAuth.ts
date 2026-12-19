@@ -315,12 +315,12 @@ router.post("/auth/creator/forgot-password", async (req: Request, res: Response)
 
   const creator = result.rows[0];
   try {
-    const resetUrl = await issueResetToken("creator", creator.id);
-    if (resetUrl) {
+    const issued = await issueResetToken("creator", creator.id);
+    if (issued) {
       await sendResetLinkWhatsApp({
         phone: creator.phone,
         userName: creator.instagramHandle,
-        resetUrl,
+        token: issued.token,
         context: { creatorId: creator.id },
       });
     }

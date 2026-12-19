@@ -151,9 +151,9 @@ router.get("/admin/creators/export", requireAdminSecret, async (req: Request, re
 // keeping it adjacent documents the pairing.
 router.post("/admin/creators/:id/reset-link", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params as Record<string, string>;
-  const resetUrl = await issueResetToken("creator", id);
-  if (!resetUrl) { res.status(404).json({ error: "Creator not found" }); return; }
-  res.json({ resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
+  const issued = await issueResetToken("creator", id);
+  if (!issued) { res.status(404).json({ error: "Creator not found" }); return; }
+  res.json({ resetUrl: issued.resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
 });
 
 // Get single creator detail

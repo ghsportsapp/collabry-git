@@ -28,15 +28,28 @@ function resetBaseUrl(): string {
 
 /**
  * Generate a fresh single-use reset token, store its sha256 hash + 24h expiry on
- * the account row (overwriting any previous token), and return the plaintext
- * reset link. Returns null if no such account exists — the caller decides what
- * that means (a silent generic success for the public flow, a 404 for admin).
+ * the account row (overwriting any previous token), and return BOTH the raw token
+ * and the full reset link. Returns null if no such account exists — the caller
+ * decides what that means (a silent generic success for the public flow, a 404
+ * for admin).
  *
- * `type` drives BOTH the table written and the `type=` query param on the link,
- * so the two can never drift apart. The table name comes from a fixed map keyed
- * by a string union, never from caller input.
+ * - `token` is the raw value: it's what the WhatsApp Utility template carries as
+ *   its dynamic URL-button variable ({{1}} in `.../reset-password?token={{1}}`),
+ *   so the delivered link has no `type` query param.
+ * - `resetUrl` is the full link incl. `&type=`, used by the admin "Get reset
+ *   link" copy action (and so humans can paste a complete URL).
+ *
+ * The reset page and the unified `POST /auth/reset-password` resolve the token
+ * across both tables, so the missing `type` on the WhatsApp link is fine — a
+ * 32-byte random token can match at most one account row.
+ *
+ * `type` drives the table written and the `type=` param on the full URL. The
+ * table name comes from a fixed map keyed by a string union, never caller input.
  */
-export async function issueResetToken(type: ResetType, id: string): Promise<string | null> {
+export async function issueResetToken(
+  type: ResetType,
+  id: string,
+): Promise<{ token: string; resetUrl: string } | null> {
   const token = crypto.randomBytes(32).toString("hex");
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const expiry = new Date(Date.now() + TTL_MS);
@@ -47,7 +60,7 @@ export async function issueResetToken(type: ResetType, id: string): Promise<stri
   );
   if (r.rowCount === 0) return null;
 
-  return `${resetBaseUrl()}/reset-password?token=${token}&type=${type}`;
+  return { token, resetUrl: `${resetBaseUrl()}/reset-password?token=${token}&type=${type}` };
 }
 
 /**
@@ -56,11 +69,17 @@ export async function issueResetToken(type: ResetType, id: string): Promise<stri
  * (the caller still reports a generic success — the user falls back to Contact us
  * and an admin-generated link). THROWS on a transport/rejection failure, exactly
  * like sendWhatsApp — callers wrap this in try/catch.
+ *
+ * The approved Utility template has NO body variable and one dynamic URL button
+ * `Reset Password` → `https://collabry.co/reset-password?token={{1}}`. AiSensy
+ * numbers a button variable as the next placeholder after the body ones; with no
+ * body variables that is {{1}}, supplied as the first (and only) entry of the
+ * ordinary `templateParams` array — so we pass the RAW TOKEN, not the full URL.
  */
 export async function sendResetLinkWhatsApp(opts: {
   phone: string | null | undefined;
   userName: string;
-  resetUrl: string;
+  token: string;
   context: Record<string, unknown>;
 }): Promise<boolean> {
   if (!isWhatsAppEnabled()) {
@@ -76,7 +95,8 @@ export async function sendResetLinkWhatsApp(opts: {
     campaignName: passwordResetCampaign(),
     destination,
     userName: opts.userName?.trim() || "there",
-    templateParams: [opts.resetUrl],
+    // {{1}} = the raw reset token (fills the dynamic URL button, not the body).
+    templateParams: [opts.token],
   });
   return true;
 }

@@ -305,12 +305,12 @@ router.post("/auth/brand/forgot-password", async (req: Request, res: Response): 
 
   const brand = result.rows[0];
   try {
-    const resetUrl = await issueResetToken("brand", brand.id);
-    if (resetUrl) {
+    const issued = await issueResetToken("brand", brand.id);
+    if (issued) {
       await sendResetLinkWhatsApp({
         phone: brand.phone,
         userName: brand.brandName,
-        resetUrl,
+        token: issued.token,
         context: { brandId: brand.id },
       });
     }

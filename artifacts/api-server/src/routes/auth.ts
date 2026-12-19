@@ -1,7 +1,8 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { verifyToken, getAccessSecret, getAdminSecret, generateAccessToken, type UserType } from "../lib/auth";
+import { verifyToken, getAccessSecret, getAdminSecret, generateAccessToken, hashPassword, type UserType } from "../lib/auth";
 import { rotateRefreshToken, revokeToken, revokeAllTokens, hashToken } from "../lib/session";
 import { pool } from "@workspace/db";
+import crypto from "crypto";
 
 const router: IRouter = Router();
 
@@ -101,6 +102,50 @@ router.post("/auth/logout-all", async (req: Request, res: Response): Promise<voi
   await revokeAllTokens(payload.userId, payload.userType as UserType);
   res.clearCookie(REFRESH_COOKIE, COOKIE_OPTIONS);
   res.json({ ok: true });
+});
+
+// Unified, type-agnostic password reset.
+//
+// The WhatsApp reset link carries only the token (`?token={{1}}`, no account
+// type) because the approved Utility template's button URL is fixed. So we hash
+// the token and resolve it across both tables — a 32-byte random token can match
+// at most one row. The type-specific /auth/{brand,creator}/reset-password routes
+// remain for the admin-generated links, which still include `&type=`.
+const RESET_TARGETS = [
+  { table: "Brand", userType: "BRAND", type: "brand" },
+  { table: "Creator", userType: "CREATOR", type: "creator" },
+] as const;
+
+router.post("/auth/reset-password", async (req: Request, res: Response): Promise<void> => {
+  const { token, password } = req.body as { token?: string; password?: string };
+  if (!token || !password || password.length < 8) {
+    res.status(400).json({ error: "Valid token and password (min 8 chars) are required" });
+    return;
+  }
+
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+
+  for (const t of RESET_TARGETS) {
+    const found = await pool.query(
+      `SELECT id FROM "${t.table}" WHERE "passwordResetToken"=$1 AND "passwordResetTokenExpiry" > NOW()`,
+      [tokenHash]
+    );
+    if (found.rows.length === 0) continue;
+
+    const passwordHash = await hashPassword(password);
+    await pool.query(
+      `UPDATE "${t.table}" SET "passwordHash"=$1, "passwordResetToken"=NULL, "passwordResetTokenExpiry"=NULL WHERE id=$2`,
+      [passwordHash, found.rows[0].id]
+    );
+    await pool.query(
+      `UPDATE "RefreshToken" SET revoked=true WHERE "userId"=$1 AND "userType"=$2`,
+      [found.rows[0].id, t.userType]
+    );
+    res.json({ ok: true, type: t.type });
+    return;
+  }
+
+  res.status(400).json({ error: "Invalid or expired reset token" });
 });
 
 function tryBothSecrets(token: string): string | null {

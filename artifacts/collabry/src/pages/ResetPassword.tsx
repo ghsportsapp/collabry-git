@@ -29,10 +29,19 @@ export default function ResetPassword() {
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
   const [params, setParams] = useState<{ token: string; type: "brand" | "creator" | "" }>({ token: "", type: "" });
+  // The account type: taken from the link's `type` param when present (admin
+  // links carry it), otherwise resolved by the server from the token alone (the
+  // WhatsApp link is token-only). Drives only the "Back to Login" destination.
+  const [resolvedType, setResolvedType] = useState<"brand" | "creator" | "">("");
 
-  useEffect(() => { setParams(getParams()); }, []);
+  useEffect(() => {
+    const p = getParams();
+    setParams(p);
+    setResolvedType(p.type);
+  }, []);
 
-  const invalidLink = !params.token || !params.type;
+  // Only the token is required now — the account type is optional on the link.
+  const invalidLink = !params.token;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,22 +51,21 @@ export default function ResetPassword() {
     setError("");
     setLoading(true);
     try {
-      const endpoint = params.type === "brand"
-        ? `${BASE_URL}/api/auth/brand/reset-password`
-        : `${BASE_URL}/api/auth/creator/reset-password`;
-      const r = await fetch(endpoint, {
+      // Type-agnostic endpoint: resolves the token across brand + creator.
+      const r = await fetch(`${BASE_URL}/api/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: params.token, password }),
       });
       const data = await r.json();
       if (!r.ok) { setError(data.error ?? "Failed to reset password"); return; }
+      if (data.type === "brand" || data.type === "creator") setResolvedType(data.type);
       setDone(true);
     } catch { setError("Network error. Please try again."); }
     finally { setLoading(false); }
   };
 
-  const loginPath = params.type === "brand" ? "/login-brand" : "/login-creator";
+  const loginPath = resolvedType === "creator" ? "/login-creator" : "/login-brand";
 
   const inputStyle = (hasError: boolean) => ({
     border: `1px solid ${hasError ? "rgba(239,68,68,0.60)" : "rgba(255,255,255,0.22)"}`,
@@ -122,7 +130,7 @@ export default function ResetPassword() {
               <h1 className="text-white font-bold text-xl text-center mb-2">Create New Password</h1>
               <p className="text-white/70 text-sm text-center mb-7 leading-relaxed">
                 Choose a strong password for your{" "}
-                {params.type === "brand" ? "brand" : "creator"} account.
+                {resolvedType === "brand" ? "brand " : resolvedType === "creator" ? "creator " : ""}account.
               </p>
 
               {error && (

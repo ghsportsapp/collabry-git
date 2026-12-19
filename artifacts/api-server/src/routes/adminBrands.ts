@@ -148,9 +148,9 @@ router.get("/admin/brands/:id", async (req: Request, res: Response): Promise<voi
 // gated by requireAdminSecret (not the no-op requireAdmin) like the CSV export.
 router.post("/admin/brands/:id/reset-link", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params as Record<string, string>;
-  const resetUrl = await issueResetToken("brand", id);
-  if (!resetUrl) { res.status(404).json({ error: "Brand not found" }); return; }
-  res.json({ resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
+  const issued = await issueResetToken("brand", id);
+  if (!issued) { res.status(404).json({ error: "Brand not found" }); return; }
+  res.json({ resetUrl: issued.resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
 });
 
 router.post("/admin/brands/:id/adjust-credits", async (req: Request, res: Response): Promise<void> => {
