@@ -80,6 +80,21 @@ export function brandFollowupCampaign(): string {
   return process.env["AISENSY_BRAND_FOLLOWUP_CAMPAIGN"]?.trim() || BRAND_FOLLOWUP_DEFAULT;
 }
 
+/**
+ * Password-reset link delivery (brand + creator share one template).
+ * Single-param Utility template: {{1}} = the full reset URL.
+ *
+ * The default MUST match the Live campaign name in the AiSensy dashboard — set
+ * AISENSY_PASSWORD_RESET_CAMPAIGN to override without a redeploy (a name AiSensy
+ * can't resolve makes the send throw, which the forgot-password handler swallows
+ * into a generic success, so the user simply gets no link).
+ */
+const PASSWORD_RESET_DEFAULT = "password_reset";
+
+export function passwordResetCampaign(): string {
+  return process.env["AISENSY_PASSWORD_RESET_CAMPAIGN"]?.trim() || PASSWORD_RESET_DEFAULT;
+}
+
 export interface WhatsAppCampaign {
   campaign: string;
   param2?: string | null;

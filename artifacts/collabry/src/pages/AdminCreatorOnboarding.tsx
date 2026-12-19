@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { ArrowLeft, Search, X, CheckCircle, XCircle, PauseCircle, PlayCircle, Ban, Eye, Plus, Trash2, Pencil, Users, UserCheck, UserX, AlertTriangle } from "lucide-react";
 import { useAdminAuth } from "@/contexts/AdminAuthContext";
 import { goBack } from "@/lib/adminReturnTo";
+import AdminResetLinkButton from "@/components/AdminResetLinkButton";
 
 function fmtCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -589,6 +590,9 @@ export default function AdminCreatorOnboarding() {
         className="p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0">
         <Pencil className="w-3.5 h-3.5" />
       </button>
+      <div className="flex-shrink-0">
+        <AdminResetLinkButton endpoint={`/api/admin/creators/${c.id}/reset-link`} adminFetch={adminFetch} label="" />
+      </div>
       <div className="flex flex-col items-end gap-1 flex-shrink-0">
         <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_COLORS[c.status] ?? "bg-white/10 text-white/70"}`}>{c.status}</span>
         {rowBadges.map(b => (
@@ -659,6 +663,7 @@ export default function AdminCreatorOnboarding() {
             {c.status === "SUSPENDED" && <button onClick={() => setModal("unsuspend")} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#16a34a" }}><PlayCircle className="w-3 h-3" /> Unsuspend</button>}
             {c.status === "BANNED" && <button onClick={() => setModal("unban")} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#16a34a" }}><UserCheck className="w-3 h-3" /> Unban</button>}
             {c.status !== "BANNED" && <button onClick={() => setModal("ban")} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#7f1d1d" }}><Ban className="w-3 h-3" /> Ban</button>}
+            <AdminResetLinkButton endpoint={`/api/admin/creators/${c.id}/reset-link`} adminFetch={adminFetch} />
             <button onClick={() => setShowDeleteModal(true)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#450a0a" }}><Trash2 className="w-3 h-3" /> Delete</button>
           </div>
         </div>

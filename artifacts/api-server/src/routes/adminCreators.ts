@@ -5,6 +5,7 @@ import { pool } from "@workspace/db";
 import { getSupportEmail } from "../lib/supportEmail";
 import { requireAdminSecret } from "../middleware/requireAdminSecret";
 import { csvCell, priceRange } from "../lib/csv";
+import { issueResetToken, RESET_TOKEN_TTL_HOURS } from "../lib/passwordReset";
 
 const router: IRouter = Router();
 
@@ -140,6 +141,19 @@ router.get("/admin/creators/export", requireAdminSecret, async (req: Request, re
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="collabry_${wantRejected ? "rejected" : "active"}_creators_${today}.csv"`);
   res.send(csv);
+});
+
+// Generate a password-reset link for one creator so an admin can hand it to a
+// user who can't receive it on WhatsApp (no number, wrong number). Mints a live
+// 24h single-use token — the same credential a reset mail used to carry — so it
+// is gated by requireAdminSecret, not the no-op requireAdmin. Must be registered
+// before GET "/admin/creators/:id"; it is a POST so there is no route clash, but
+// keeping it adjacent documents the pairing.
+router.post("/admin/creators/:id/reset-link", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params as Record<string, string>;
+  const resetUrl = await issueResetToken("creator", id);
+  if (!resetUrl) { res.status(404).json({ error: "Creator not found" }); return; }
+  res.json({ resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
 });
 
 // Get single creator detail

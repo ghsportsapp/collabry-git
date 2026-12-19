@@ -11,12 +11,9 @@ import {
 } from "../lib/auth";
 import { saveRefreshToken, revokeToken } from "../lib/session";
 import { createNotification } from "../lib/notifications";
-import { sendEmail } from "../lib/email";
-import { renderPasswordResetEmail } from "../lib/notificationEmail";
+import { issueResetToken, sendResetLinkWhatsApp } from "../lib/passwordReset";
 import { logger } from "../lib/logger";
 import crypto from "crypto";
-
-const RESET_TOKEN_TTL_MINUTES = 15;
 
 const router: IRouter = Router();
 
@@ -277,40 +274,53 @@ router.post("/auth/brand/logout", async (req: Request, res: Response): Promise<v
   res.json({ ok: true });
 });
 
+// Generic reply regardless of whether the email matches an account — never
+// reveal existence. Delivery is WhatsApp-only (brands keep their number in a
+// 'tel' BrandSignupField value, not on Brand.phone); an account with no dialable
+// phone gets the same reply and no message — the user falls back to "Contact us"
+// and an admin-generated link.
+const BRAND_FORGOT_GENERIC = {
+  ok: true,
+  message: "If an account exists for that email, a password reset link has been sent via WhatsApp.",
+};
+
 router.post("/auth/brand/forgot-password", async (req: Request, res: Response): Promise<void> => {
-  const { email } = req.body as { email: string };
-  if (!email) { res.status(400).json({ error: "Email is required" }); return; }
+  const { email } = req.body as { email?: string };
+  if (!email?.trim()) { res.status(400).json({ error: "Email is required" }); return; }
 
-  const result = await pool.query(`SELECT id, "brandName" FROM "Brand" WHERE LOWER(email) = LOWER($1)`, [email.trim()]);
-
-  if (result.rows.length === 0) {
-    res.status(404).json({ error: "This email is not registered. Please check and try again." }); return;
-  }
-
-  const brand = result.rows[0];
-  const token = crypto.randomBytes(32).toString("hex");
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const expiry = new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000);
-
-  await pool.query(
-    `UPDATE "Brand" SET "passwordResetToken"=$1,"passwordResetTokenExpiry"=$2 WHERE id=$3`,
-    [tokenHash, expiry, brand.id]
+  const result = await pool.query(
+    `SELECT b.id, b."brandName",
+            (SELECT v.value
+               FROM "BrandCustomFieldValue" v
+               JOIN "BrandSignupField" f ON f.id = v."fieldId"
+              WHERE v."brandId" = b.id AND f."fieldType" = 'tel'
+              ORDER BY f."displayOrder", f."createdAt"
+              LIMIT 1) AS phone
+       FROM "Brand" b
+      WHERE LOWER(b.email) = LOWER($1)`,
+    [email.trim()]
   );
 
-  const baseUrl = (process.env["APP_BASE_URL"] ?? "https://collabry.co").replace(/\/$/, "");
-  const resetUrl = `${baseUrl}/reset-password?token=${token}&type=brand`;
+  if (result.rows.length === 0) { res.json(BRAND_FORGOT_GENERIC); return; }
+
+  const brand = result.rows[0];
   try {
-    await sendEmail({
-      to: email.trim(),
-      ...renderPasswordResetEmail({ resetUrl, expiresMinutes: RESET_TOKEN_TTL_MINUTES }),
-    });
+    const resetUrl = await issueResetToken("brand", brand.id);
+    if (resetUrl) {
+      await sendResetLinkWhatsApp({
+        phone: brand.phone,
+        userName: brand.brandName,
+        resetUrl,
+        context: { brandId: brand.id },
+      });
+    }
   } catch (err) {
-    logger.error({ err, brandId: brand.id }, "Failed to send brand password reset email");
-    res.status(502).json({ error: "We couldn't send the reset email right now. Please try again in a moment." });
-    return;
+    // A transport/rejection failure must not reveal anything or block the user —
+    // log it and still return the generic success (Contact us → admin link).
+    logger.error({ err, brandId: brand.id }, "Brand password reset WhatsApp send failed");
   }
 
-  res.json({ ok: true, message: "A password reset link has been sent to your email address." });
+  res.json(BRAND_FORGOT_GENERIC);
 });
 
 router.post("/auth/brand/reset-password", async (req: Request, res: Response): Promise<void> => {

@@ -6,6 +6,7 @@ const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 const POPPINS = "'Poppins', sans-serif";
 const PINK = "#E14F69";
 const BG = "#0A0A0F";
+const SUPPORT_MAILTO = "mailto:support@collabry.co?subject=Password%20reset%20help";
 
 function getParams(): { token: string; type: "brand" | "creator" | "" } {
   try {
@@ -91,6 +92,10 @@ export default function ResetPassword() {
                   Go to Login
                 </button>
               </Link>
+              <p className="text-white/60 text-xs mt-5">
+                Need help?{" "}
+                <a href={SUPPORT_MAILTO} className="font-semibold hover:underline" style={{ color: PINK }}>Contact us</a>
+              </p>
             </div>
           ) : done ? (
             <div className="text-center">

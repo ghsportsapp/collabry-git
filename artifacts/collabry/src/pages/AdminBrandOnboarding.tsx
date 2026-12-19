@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { goBack } from "@/lib/adminReturnTo";
 import { Search, Plus, Trash2, ChevronUp, ChevronDown, X } from "lucide-react";
 import { useAdminAuth } from "@/contexts/AdminAuthContext";
+import AdminResetLinkButton from "@/components/AdminResetLinkButton";
 
 /** Session-scoped so the passphrase is never persisted to disk — same key as
  *  the creators export so one passphrase entry unlocks both exports. */
@@ -172,6 +173,10 @@ function BrandDetailModal({ brandId, onClose }: { brandId: string; onClose: () =
               ) : (
                 <button onClick={handleUnsuspend} disabled={actionLoading} className="w-full py-2.5 rounded-lg border border-green-500/40 text-green-400 text-sm hover:bg-green-500/10 disabled:opacity-50">Unsuspend Brand</button>
               )}
+            </div>
+            <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-2">
+              <span className="text-white/70 text-sm">Password reset</span>
+              <AdminResetLinkButton endpoint={`/api/admin/brands/${brandId}/reset-link`} adminFetch={adminFetch} />
             </div>
             <div className="pt-3 border-t border-white/10">
               {!showDeleteConfirm ? (
@@ -462,7 +467,7 @@ export default function AdminBrandOnboarding() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-white/8" style={{ background: "rgba(255,255,255,0.03)" }}>
-                      {["Brand", "Contact", "Email", "Credits", "Status", "Joined"].map(h => (
+                      {["Brand", "Contact", "Email", "Credits", "Status", "Joined", "Actions"].map(h => (
                         <th key={h} className="text-left text-white/70 font-medium px-4 py-3">{h}</th>
                       ))}
                     </tr>
@@ -482,9 +487,12 @@ export default function AdminBrandOnboarding() {
                         <td className="px-4 py-3 text-[#E14F69] font-semibold">{b.creditBalance}</td>
                         <td className="px-4 py-3"><StatusBadge status={b.status} /></td>
                         <td className="px-4 py-3 text-white/70">{new Date(b.createdAt).toLocaleDateString("en-IN")}</td>
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <AdminResetLinkButton endpoint={`/api/admin/brands/${b.id}/reset-link`} adminFetch={adminFetch} />
+                        </td>
                       </tr>
                     ))}
-                    {brands.length === 0 && <tr><td colSpan={6} className="text-center text-white/70 py-12">No brands found</td></tr>}
+                    {brands.length === 0 && <tr><td colSpan={7} className="text-center text-white/70 py-12">No brands found</td></tr>}
                   </tbody>
                 </table>
               </div>

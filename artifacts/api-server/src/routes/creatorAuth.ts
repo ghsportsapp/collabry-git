@@ -6,15 +6,13 @@ import {
   generateRefreshToken, getAccessSecret, UserType, verifyToken,
 } from "../lib/auth";
 import { saveRefreshToken, revokeToken, rotateRefreshToken } from "../lib/session";
-import { sendEmail } from "../lib/email";
-import { renderPasswordResetEmail } from "../lib/notificationEmail";
+import { issueResetToken, sendResetLinkWhatsApp } from "../lib/passwordReset";
 import { createNotification } from "../lib/notifications";
 import { logger } from "../lib/logger";
 import crypto from "crypto";
 
 const router: IRouter = Router();
 const REFRESH_COOKIE = "collabry_creator_refresh";
-const RESET_TOKEN_TTL_MINUTES = 60;
 const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env["NODE_ENV"] === "production",
@@ -294,44 +292,44 @@ router.post("/auth/creator/login", async (req: Request, res: Response): Promise<
   });
 });
 
-// Forgot password
+// Forgot password — WhatsApp-only delivery (creators keep their number on
+// Creator.phone, set & required at signup). Always returns the same generic
+// reply so it never reveals whether an email is registered; an account with no
+// dialable phone gets that reply and no message (user falls back to Contact us
+// and an admin-generated link).
+const CREATOR_FORGOT_GENERIC = {
+  ok: true,
+  message: "If an account exists for that email, a password reset link has been sent via WhatsApp.",
+};
+
 router.post("/auth/creator/forgot-password", async (req: Request, res: Response): Promise<void> => {
   const { email } = req.body as { email?: string };
   if (!email?.trim()) { res.status(400).json({ error: "Email address is required" }); return; }
 
   const result = await pool.query(
-    `SELECT id, "instagramHandle" FROM "Creator" WHERE LOWER(email)=LOWER($1)`,
+    `SELECT id, "instagramHandle", phone FROM "Creator" WHERE LOWER(email)=LOWER($1)`,
     [email.trim()]
   );
 
-  if (result.rows.length === 0) {
-    res.status(404).json({ error: "This email is not registered. Please check and try again." }); return;
-  }
+  if (result.rows.length === 0) { res.json(CREATOR_FORGOT_GENERIC); return; }
 
   const creator = result.rows[0];
-  const token = crypto.randomBytes(32).toString("hex");
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const expiry = new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000);
-
-  await pool.query(
-    `UPDATE "Creator" SET "passwordResetToken"=$1, "passwordResetTokenExpiry"=$2 WHERE id=$3`,
-    [tokenHash, expiry, creator.id]
-  );
-
-  const baseUrl = (process.env["APP_BASE_URL"] ?? "https://collabry.co").replace(/\/$/, "");
-  const resetUrl = `${baseUrl}/reset-password?token=${token}&type=creator`;
   try {
-    await sendEmail({
-      to: email.trim(),
-      ...renderPasswordResetEmail({ resetUrl, expiresMinutes: RESET_TOKEN_TTL_MINUTES }),
-    });
+    const resetUrl = await issueResetToken("creator", creator.id);
+    if (resetUrl) {
+      await sendResetLinkWhatsApp({
+        phone: creator.phone,
+        userName: creator.instagramHandle,
+        resetUrl,
+        context: { creatorId: creator.id },
+      });
+    }
   } catch (err) {
-    logger.error({ err, creatorId: creator.id }, "Failed to send creator password reset email");
-    res.status(502).json({ error: "We couldn't send the reset email right now. Please try again in a moment." });
-    return;
+    // Transport/rejection failure: log, still return generic success.
+    logger.error({ err, creatorId: creator.id }, "Creator password reset WhatsApp send failed");
   }
 
-  res.json({ ok: true, message: "A password reset link has been sent to your email address." });
+  res.json(CREATOR_FORGOT_GENERIC);
 });
 
 // Reset password

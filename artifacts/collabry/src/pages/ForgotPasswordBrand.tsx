@@ -6,6 +6,7 @@ const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 const POPPINS = "'Poppins', sans-serif";
 const PINK = "#E14F69";
 const BG = "#0A0A0F";
+const SUPPORT_MAILTO = "mailto:support@collabry.co?subject=Password%20reset%20help";
 
 function isValidEmail(e: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
@@ -59,8 +60,8 @@ export default function ForgotPasswordBrand() {
               </div>
               <h1 className="text-white font-bold text-xl mb-3">Password Reset Link Sent</h1>
               <p className="text-white/80 text-sm leading-relaxed mb-7">
-                A password reset link has been sent to your email address.<br className="hidden sm:block" />
-                Please open your email and click the link to create a new password.
+                If an account exists for that email, a password reset link has been sent to your registered WhatsApp number.<br className="hidden sm:block" />
+                Open WhatsApp and tap the link to create a new password.
               </p>
               <Link href="/login-brand">
                 <button className="w-full py-3.5 rounded-full text-white font-semibold text-sm"
@@ -68,7 +69,10 @@ export default function ForgotPasswordBrand() {
                   Back to Login
                 </button>
               </Link>
-              <p className="text-white/70 text-xs mt-5">Didn't receive the email? Check your spam folder.</p>
+              <p className="text-white/70 text-xs mt-5">
+                Didn't receive it on WhatsApp?{" "}
+                <a href={SUPPORT_MAILTO} className="font-semibold hover:underline" style={{ color: PINK }}>Contact us</a>
+              </p>
             </div>
           ) : (
             <>
@@ -81,7 +85,7 @@ export default function ForgotPasswordBrand() {
 
               <h1 className="text-white font-bold text-xl text-center mb-2">Forgot Your Password?</h1>
               <p className="text-white/70 text-sm text-center mb-7 leading-relaxed">
-                Enter your registered email address and we'll send you a password reset link.
+                Enter your registered email address and we'll send a password reset link to your registered WhatsApp number.
               </p>
 
               {error && (
@@ -116,6 +120,10 @@ export default function ForgotPasswordBrand() {
                   Back to Login
                 </Link>
               </div>
+              <p className="text-white/50 text-xs text-center mt-3">
+                Can't access WhatsApp?{" "}
+                <a href={SUPPORT_MAILTO} className="hover:underline" style={{ color: PINK }}>Contact us</a>
+              </p>
             </>
           )}
         </div>

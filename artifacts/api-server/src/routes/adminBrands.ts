@@ -1,6 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { pool } from "@workspace/db";
 import { requireAdminSecret } from "../middleware/requireAdminSecret";
+import { issueResetToken, RESET_TOKEN_TTL_HOURS } from "../lib/passwordReset";
 import { activateCreditHoldCampaigns } from "../lib/creditHoldActivation";
 import { createPopup } from "../lib/popups";
 import { createNotification } from "../lib/notifications";
@@ -140,6 +141,16 @@ router.get("/admin/brands/:id", async (req: Request, res: Response): Promise<voi
   delete brand.passwordResetTokenExpiry;
 
   res.json({ brand, credits: creditsResult.rows, customFields: customFieldsResult.rows });
+});
+
+// Generate a password-reset link for one brand so an admin can hand it to a user
+// who can't receive it on WhatsApp. Mints a live 24h single-use token, so it is
+// gated by requireAdminSecret (not the no-op requireAdmin) like the CSV export.
+router.post("/admin/brands/:id/reset-link", requireAdminSecret, async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params as Record<string, string>;
+  const resetUrl = await issueResetToken("brand", id);
+  if (!resetUrl) { res.status(404).json({ error: "Brand not found" }); return; }
+  res.json({ resetUrl, expiresInHours: RESET_TOKEN_TTL_HOURS });
 });
 
 router.post("/admin/brands/:id/adjust-credits", async (req: Request, res: Response): Promise<void> => {
