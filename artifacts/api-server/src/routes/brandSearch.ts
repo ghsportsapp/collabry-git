@@ -8,7 +8,7 @@ import { addBrandSSE, removeBrandSSE } from "../lib/sseManager";
 import { verifyToken, getAccessSecret } from "../lib/auth";
 import { activateCreditHoldCampaigns } from "../lib/creditHoldActivation";
 import { logger } from "../lib/logger";
-import { fulfillWhiteGlovePurchase } from "./whiteGlove";
+import { fulfillWhiteGlovePurchase, isActiveWhiteGloveMember } from "./whiteGlove";
 import { fulfillAdvertiseFromNotes, ADVERTISE_PURPOSE } from "./advertisePurchase";
 
 const router: IRouter = Router();
@@ -965,14 +965,34 @@ router.post("/brand/requests", requireBrand, async (req: Request, res: Response)
   if (pr.rows.length === 0) { res.status(404).json({ error: "Creator not found" }); return; }
   const price = pr.rows[0];
 
-  if (rc > 0 && (pricePerReel < num(price.reelPriceMin) || pricePerReel > num(price.reelPriceMax))) {
-    res.status(400).json({ error: `Reel price must be between ₹${num(price.reelPriceMin)} and ₹${num(price.reelPriceMax)}` }); return;
+  // Active White Glove brands may send ANY price (integer ≥ ₹1 per deliverable),
+  // bypassing the creator's rate-card range. Authoritative at submit time; fails
+  // closed (non-member on any error), so a forged client still hits the range check.
+  const isWG = await isActiveWhiteGloveMember(brandId);
+  // For WG: price must be a positive integer (no 0/negative/decimal). Coerce
+  // first so a string body value is judged numerically, not rejected outright.
+  const wgPriceOk = (v: any) => { const n = Number(v); return Number.isInteger(n) && n > 0; };
+
+  if (rc > 0) {
+    if (isWG) {
+      if (!wgPriceOk(pricePerReel)) { res.status(400).json({ error: "Reel price must be a whole number of at least ₹1" }); return; }
+    } else if (pricePerReel < num(price.reelPriceMin) || pricePerReel > num(price.reelPriceMax)) {
+      res.status(400).json({ error: `Reel price must be between ₹${num(price.reelPriceMin)} and ₹${num(price.reelPriceMax)}` }); return;
+    }
   }
-  if (sc > 0 && (pricePerStory < num(price.storyPriceMin) || pricePerStory > num(price.storyPriceMax))) {
-    res.status(400).json({ error: `Story price must be between ₹${num(price.storyPriceMin)} and ₹${num(price.storyPriceMax)}` }); return;
+  if (sc > 0) {
+    if (isWG) {
+      if (!wgPriceOk(pricePerStory)) { res.status(400).json({ error: "Story price must be a whole number of at least ₹1" }); return; }
+    } else if (pricePerStory < num(price.storyPriceMin) || pricePerStory > num(price.storyPriceMax)) {
+      res.status(400).json({ error: `Story price must be between ₹${num(price.storyPriceMin)} and ₹${num(price.storyPriceMax)}` }); return;
+    }
   }
-  if (pc > 0 && (pricePerPost < num(price.postPriceMin) || pricePerPost > num(price.postPriceMax))) {
-    res.status(400).json({ error: `Post price must be between ₹${num(price.postPriceMin)} and ₹${num(price.postPriceMax)}` }); return;
+  if (pc > 0) {
+    if (isWG) {
+      if (!wgPriceOk(pricePerPost)) { res.status(400).json({ error: "Post price must be a whole number of at least ₹1" }); return; }
+    } else if (pricePerPost < num(price.postPriceMin) || pricePerPost > num(price.postPriceMax)) {
+      res.status(400).json({ error: `Post price must be between ₹${num(price.postPriceMin)} and ₹${num(price.postPriceMax)}` }); return;
+    }
   }
 
   // Idempotency: reject duplicate request within 30 seconds

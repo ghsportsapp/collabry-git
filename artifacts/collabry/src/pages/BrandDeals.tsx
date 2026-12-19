@@ -849,6 +849,16 @@ function CounterBackModal({ req, chain, error, onClose, onBack, onSubmit }: {
   onClose: () => void; onBack: () => void; onSubmit: (body: any) => void;
 }) {
   const round1 = chain.find(c => c.roundNumber === 1) ?? req;
+  const { apiFetch } = useBrandAuth();
+
+  // Active White Glove brands may counter-back at ANY whole price ≥ ₹1, bypassing
+  // the slab range. UI convenience only — the server re-checks authoritatively.
+  const [isWG, setIsWG] = useState(false);
+  useEffect(() => {
+    apiFetch("/api/brand/white-glove/my-membership").then(r => r.ok ? r.json() : null).then(d => {
+      if (d && typeof d.active === "boolean") setIsWG(d.active);
+    }).catch(() => { /* non-member on failure — server enforces */ });
+  }, [apiFetch]);
 
   const [reelCount, setReelCount] = useState(req.reelCount);
   const [storyCount, setStoryCount] = useState(req.storyCount);
@@ -864,9 +874,10 @@ function CounterBackModal({ req, chain, error, onClose, onBack, onSubmit }: {
   const total = reelCount * pricePerReel + storyCount * pricePerStory + postCount * pricePerPost;
   const someDeliverable = reelCount + storyCount + postCount > 0;
   const inRange = (v: number, mn: number, mx: number) => v >= mn && v <= mx;
-  const validReel = reelCount === 0 || inRange(pricePerReel, slab.reelMin, slab.reelMax);
-  const validStory = storyCount === 0 || inRange(pricePerStory, slab.storyMin, slab.storyMax);
-  const validPost = postCount === 0 || inRange(pricePerPost, slab.postMin, slab.postMax);
+  const wgOk = (v: number) => Number.isInteger(v) && v > 0;
+  const validReel = reelCount === 0 || (isWG ? wgOk(pricePerReel) : inRange(pricePerReel, slab.reelMin, slab.reelMax));
+  const validStory = storyCount === 0 || (isWG ? wgOk(pricePerStory) : inRange(pricePerStory, slab.storyMin, slab.storyMax));
+  const validPost = postCount === 0 || (isWG ? wgOk(pricePerPost) : inRange(pricePerPost, slab.postMin, slab.postMax));
   const withinOrig = reelCount <= round1.reelCount && storyCount <= round1.storyCount && postCount <= round1.postCount;
   // Brand can decrease timeline but not below Round 1 original
   const timelineEmpty = timelineStr.trim() === "";
@@ -921,7 +932,7 @@ function CounterBackModal({ req, chain, error, onClose, onBack, onSubmit }: {
         })()}
 
         <p className="text-white/75 text-[10.5px] mb-3 leading-relaxed">
-          Rules: counts must be ≤ your original Round 1. Prices within slab. Timeline can be reduced (min: your original {round1.timelineDays} days). Cannot be identical.
+          Rules: counts must be ≤ your original Round 1. {isWG ? "White Glove: any whole price ≥ ₹1." : "Prices within slab."} Timeline can be reduced (min: your original {round1.timelineDays} days). Cannot be identical.
         </p>
 
         {[{ label: "REELS", count: reelCount, setCount: setReelCount, maxCount: round1.reelCount, price: pricePerReel, setPrice: setPricePerReel, min: slab.reelMin, max: slab.reelMax, valid: validReel },
@@ -939,11 +950,13 @@ function CounterBackModal({ req, chain, error, onClose, onBack, onSubmit }: {
               <input type="text" inputMode="numeric"
                 value={row.price === 0 ? "" : String(row.price)}
                 onChange={e => { const n = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 0; row.setPrice(n); }}
-                placeholder={`₹${row.min}–${row.max}`}
+                placeholder={isWG ? "≥ ₹1" : `₹${row.min}–${row.max}`}
                 className="w-2/3 px-3 py-2 rounded-lg text-white text-sm"
                 style={{ ...INP, border: `1px solid ${row.valid ? "rgba(255,255,255,0.10)" : "rgba(239,68,68,0.40)"}` }} />
             </div>
-            <p className="text-white/70 text-[10px] mt-0.5">₹{row.min}–₹{row.max}</p>
+            <p className="text-white/70 text-[10px] mt-0.5">
+              {isWG ? <>White Glove: any price (min ₹1) · <span className="text-white/50">slab ₹{row.min}–₹{row.max}</span></> : <>₹{row.min}–₹{row.max}</>}
+            </p>
           </div>
         ))}
 

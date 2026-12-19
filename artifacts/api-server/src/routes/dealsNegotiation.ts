@@ -7,6 +7,7 @@ import { createNotification } from "../lib/notifications";
 import { createPopup } from "../lib/popups";
 import { createSystemMessage } from "../lib/dealChat";
 import { logger } from "../lib/logger";
+import { isActiveWhiteGloveMember } from "./whiteGlove";
 import crypto from "crypto";
 
 const router: IRouter = Router();
@@ -604,11 +605,26 @@ router.post("/brand/requests/:id/counter-back", requireBrand, async (req: Reques
     if (rc + sc + pc === 0) { await client.query("ROLLBACK"); res.status(400).json({ error: "At least one deliverable required" }); return; }
     if (td < 7 || td > 15) { await client.query("ROLLBACK"); res.status(400).json({ error: "Timeline must be between 7 and 15 days" }); return; }
 
-    // Slab range
+    // Slab range — bypassed for active White Glove brands, who may counter-back at
+    // ANY price (integer ≥ ₹1 per deliverable). Authoritative at submit; fails closed.
+    const isWG = await isActiveWhiteGloveMember(brandId);
     const inRange = (val: number, min: any, max: any) => val >= num(min) && val <= num(max);
-    if (rc > 0 && !inRange(pr, parent.reelSlabMin, parent.reelSlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Reel price must be ₹${num(parent.reelSlabMin)}–₹${num(parent.reelSlabMax)}` }); return; }
-    if (sc > 0 && !inRange(ps, parent.storySlabMin, parent.storySlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Story price must be ₹${num(parent.storySlabMin)}–₹${num(parent.storySlabMax)}` }); return; }
-    if (pc > 0 && !inRange(pp, parent.postSlabMin, parent.postSlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Post price must be ₹${num(parent.postSlabMin)}–₹${num(parent.postSlabMax)}` }); return; }
+    const wgPriceOk = (v: number) => Number.isInteger(v) && v > 0;
+    if (rc > 0) {
+      if (isWG) {
+        if (!wgPriceOk(pr)) { await client.query("ROLLBACK"); res.status(400).json({ error: "Reel price must be a whole number of at least ₹1" }); return; }
+      } else if (!inRange(pr, parent.reelSlabMin, parent.reelSlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Reel price must be ₹${num(parent.reelSlabMin)}–₹${num(parent.reelSlabMax)}` }); return; }
+    }
+    if (sc > 0) {
+      if (isWG) {
+        if (!wgPriceOk(ps)) { await client.query("ROLLBACK"); res.status(400).json({ error: "Story price must be a whole number of at least ₹1" }); return; }
+      } else if (!inRange(ps, parent.storySlabMin, parent.storySlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Story price must be ₹${num(parent.storySlabMin)}–₹${num(parent.storySlabMax)}` }); return; }
+    }
+    if (pc > 0) {
+      if (isWG) {
+        if (!wgPriceOk(pp)) { await client.query("ROLLBACK"); res.status(400).json({ error: "Post price must be a whole number of at least ₹1" }); return; }
+      } else if (!inRange(pp, parent.postSlabMin, parent.postSlabMax)) { await client.query("ROLLBACK"); res.status(400).json({ error: `Post price must be ₹${num(parent.postSlabMin)}–₹${num(parent.postSlabMax)}` }); return; }
+    }
 
     // Counts ≤ original Round 1
     if (rc > round1.reelCount) { await client.query("ROLLBACK"); res.status(400).json({ error: `Reel count cannot exceed original (${round1.reelCount})` }); return; }

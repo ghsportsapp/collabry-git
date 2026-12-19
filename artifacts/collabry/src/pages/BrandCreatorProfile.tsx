@@ -859,6 +859,15 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
   const [commissionRate, setCommissionRate] = useState(5);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Active White Glove brands may offer ANY price (≥ ₹1), bypassing the creator's
+  // rate-card range. UI convenience only — the server re-checks authoritatively.
+  const [isWG, setIsWG] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/api/brand/white-glove/my-membership").then(r => r.ok ? r.json() : null).then(d => {
+      if (d && typeof d.active === "boolean") setIsWG(d.active);
+    }).catch(() => { /* non-member on any failure — server enforces anyway */ });
+  }, [apiFetch]);
 
   useEffect(() => {
     apiFetch("/api/platform-config/deal").then(r => r.ok ? r.json() : null).then(d => {
@@ -885,9 +894,10 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
 
   const total = reelCount * pricePerReel + storyCount * pricePerStory + postCount * pricePerPost;
   const minDeliverable = reelCount + storyCount + postCount > 0;
-  const validReel = reelCount === 0 || (pricePerReel >= creator.reelPriceMin && pricePerReel <= creator.reelPriceMax);
-  const validStory = storyCount === 0 || (pricePerStory >= creator.storyPriceMin && pricePerStory <= creator.storyPriceMax);
-  const validPost = postCount === 0 || (pricePerPost >= creator.postPriceMin && pricePerPost <= creator.postPriceMax);
+  // White Glove: any whole price ≥ ₹1 per deliverable; otherwise the creator's range.
+  const validReel = reelCount === 0 || (isWG ? pricePerReel > 0 : (pricePerReel >= creator.reelPriceMin && pricePerReel <= creator.reelPriceMax));
+  const validStory = storyCount === 0 || (isWG ? pricePerStory > 0 : (pricePerStory >= creator.storyPriceMin && pricePerStory <= creator.storyPriceMax));
+  const validPost = postCount === 0 || (isWG ? pricePerPost > 0 : (pricePerPost >= creator.postPriceMin && pricePerPost <= creator.postPriceMax));
   const aboutHasContact = CONTACT_REGEX.test(aboutProduct);
   const validTimeline = timelineDays >= minTimelineDays && timelineDays <= 15;
   const validDelivery = !productRequired || (deliveryWindowDays >= 1 && deliveryWindowDays <= 15);
@@ -946,15 +956,15 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
         <DeliverableRow label="REELS" count={reelCount} setCount={setReelCount}
           price={pricePerReel} setPrice={setPricePerReel}
           min={creator.reelPriceMin} max={creator.reelPriceMax}
-          unitLabel="reel" valid={validReel} />
+          unitLabel="reel" valid={validReel} allowAny={isWG} />
         <DeliverableRow label="STORIES" count={storyCount} setCount={setStoryCount}
           price={pricePerStory} setPrice={setPricePerStory}
           min={creator.storyPriceMin} max={creator.storyPriceMax}
-          unitLabel="story" valid={validStory} />
+          unitLabel="story" valid={validStory} allowAny={isWG} />
         <DeliverableRow label="PHOTOS" count={postCount} setCount={setPostCount}
           price={pricePerPost} setPrice={setPricePerPost}
           min={creator.postPriceMin} max={creator.postPriceMax}
-          unitLabel="photo" valid={validPost} />
+          unitLabel="photo" valid={validPost} allowAny={isWG} />
 
         {!minDeliverable && <p className="text-amber-300 text-[11px] mb-3">⚠️ At least 1 deliverable required</p>}
 
@@ -1179,9 +1189,10 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
   );
 }
 
-function DeliverableRow({ label, count, setCount, price, setPrice, min, max, unitLabel, valid }: {
+function DeliverableRow({ label, count, setCount, price, setPrice, min, max, unitLabel, valid, allowAny = false }: {
   label: string; count: number; setCount: (n: number) => void;
   price: number; setPrice: (n: number) => void; min: number; max: number; unitLabel: string; valid: boolean;
+  allowAny?: boolean;
 }) {
   const [priceStr, setPriceStr] = useState(price > 0 ? String(price) : "");
 
@@ -1191,6 +1202,8 @@ function DeliverableRow({ label, count, setCount, price, setPrice, min, max, uni
     setPrice(cleaned === "" ? 0 : parseInt(cleaned, 10) || 0);
   }
 
+  // White Glove: only a non-positive price is "out of range" (₹1 minimum);
+  // otherwise the creator's rate-card range applies as before.
   const outOfRange = count > 0 && priceStr !== "" && !valid;
   const isEmpty = count > 0 && priceStr === "";
 
@@ -1203,13 +1216,15 @@ function DeliverableRow({ label, count, setCount, price, setPrice, min, max, uni
         <button onClick={() => setCount(count + 1)} className="w-7 h-7 rounded-full text-white flex items-center justify-center" style={{ background: "rgba(255,255,255,0.08)" }}><Plus className="w-3.5 h-3.5" /></button>
         {count > 0 && (
           <input type="text" inputMode="numeric" value={priceStr} onChange={e => handlePriceChange(e.target.value)}
-            placeholder={`₹${min}–${max}`}
+            placeholder={allowAny ? `≥ ₹1` : `₹${min}–${max}`}
             className="flex-1 px-3 py-1.5 rounded-lg text-white text-sm"
             style={{ background: "rgba(255,255,255,0.05)", border: `1px solid ${outOfRange ? "rgba(239,68,68,0.50)" : "rgba(255,255,255,0.10)"}` }} />
         )}
       </div>
-      <p className="text-white/70 text-xs">Range: ₹{min}–₹{max} per {unitLabel}</p>
-      {outOfRange && <p className="text-amber-400 text-xs mt-0.5">⚠ Price must be ₹{min}–₹{max} — please update</p>}
+      <p className="text-white/70 text-xs">
+        {allowAny ? <>White Glove: any price (min ₹1) · <span className="text-white/50">creator range ₹{min}–₹{max}</span></> : <>Range: ₹{min}–₹{max} per {unitLabel}</>}
+      </p>
+      {outOfRange && <p className="text-amber-400 text-xs mt-0.5">{allowAny ? "⚠ Enter a whole price of at least ₹1" : `⚠ Price must be ₹${min}–₹${max} — please update`}</p>}
       {isEmpty && <p className="text-white/70 text-xs mt-0.5">Enter your price per {unitLabel}</p>}
     </div>
   );
