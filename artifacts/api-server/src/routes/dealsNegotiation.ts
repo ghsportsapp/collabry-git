@@ -8,6 +8,7 @@ import { createPopup } from "../lib/popups";
 import { createSystemMessage } from "../lib/dealChat";
 import { logger } from "../lib/logger";
 import { isActiveWhiteGloveMember } from "./whiteGlove";
+import { generateDiscountForDeal } from "../lib/shopify";
 import crypto from "crypto";
 
 const router: IRouter = Router();
@@ -961,12 +962,14 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
             bc."productValueInr" as "barterProductValue",
             dreq."aboutProduct" as "aboutProduct", dreq.brief as "requestBrief",
               dreq."reelScript" as "reelScript", dreq."storyScript" as "storyScript",
-              dreq."postContent" as "postContent"
+              dreq."postContent" as "postContent",
+            sdc.code as "shopifyCode"
      FROM "Deal" d
      JOIN "Brand" b ON b.id=d."brandId"
      LEFT JOIN "Campaign" camp ON camp.id=d."campaignId"
      LEFT JOIN "BarterCampaign" bc ON bc.id=d."barterId"
      LEFT JOIN "DealRequest" dreq ON dreq.id=d."requestId"
+     LEFT JOIN "ShopifyDiscountCode" sdc ON sdc."dealId"=d.id AND sdc.status='ACTIVE'
      WHERE d."creatorId"=$1 AND d.status = ANY($2::text[])
      ORDER BY d."createdAt" DESC`,
     [creatorId, statusList]
@@ -996,6 +999,7 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
     deals: deals.rows.map(d => ({
       ...serializeDeal(d),
       brand: { id: d.brandId, companyName: d.brandName, logoUrl: d.brandLogo },
+      shopifyCode: d.shopifyCode ?? null,
     })),
     cancelledRequests,
   });
@@ -1219,6 +1223,10 @@ async function directDealLiveNotify(id: string, deal: any, brandId: string, a: {
       isCelebration: true, relatedEntityId: id,
     }),
   ]);
+
+  // Shopify discount code for this creator↔brand deal. Fire-and-forget: never
+  // awaited and never throws, so a Shopify issue can't affect the live deal.
+  void generateDiscountForDeal(id);
 }
 
 // POST /api/brand/deals/:id/simulate-payment

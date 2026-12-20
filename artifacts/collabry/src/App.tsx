@@ -75,6 +75,7 @@ const CreatorNotifications = lazy(() => import("@/pages/CreatorNotifications"));
 const CreatorRequests = lazy(() => import("@/pages/CreatorRequests"));
 const CreatorDeals = lazy(() => import("@/pages/CreatorDeals"));
 const BrandDeals = lazy(() => import("@/pages/BrandDeals"));
+const BrandShopify = lazy(() => import("@/pages/BrandShopify"));
 const BrandNotifications = lazy(() => import("@/pages/BrandNotifications"));
 const BrandUnlockedProfiles = lazy(() => import("@/pages/BrandUnlockedProfiles"));
 const BrandPaymentReturn = lazy(() => import("@/pages/BrandPaymentReturn"));
@@ -147,6 +148,7 @@ function Router() {
       {/* Canonical shareable creator URL (brand-only; logged-out → login redirect in-component) */}
       <Route path="/creator/:username" component={BrandCreatorProfile} />
       <Route path="/home-brand/credits" component={BrandCredits} />
+      <Route path="/home-brand/shopify" component={BrandShopify} />
 
       {/* Admin — login is public */}
       <Route path="/admin-collabryangad/login" component={AdminLogin} />

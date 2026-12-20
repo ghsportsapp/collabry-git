@@ -46,6 +46,7 @@ import { createPopup } from "../lib/popups";
 import { createNotification } from "../lib/notifications";
 import { payoutAfterCommission } from "../lib/creatorPayout";
 import { logger } from "../lib/logger";
+import { generateDiscountForDeal } from "../lib/shopify";
 
 const router: IRouter = Router();
 
@@ -125,6 +126,10 @@ async function dealLiveNotify(d: any, brandId: string, dealId: string): Promise<
     secondCtaText: "Watch Video", secondCtaPath: "/home-brand/deals?tab=live&tutorial=1",
     isCelebration: true, relatedEntityId: dealId,
   });
+
+  // Shopify discount code for this campaign deal — fire-and-forget (never awaited,
+  // never throws), so a Shopify issue can't affect the live deal.
+  void generateDiscountForDeal(dealId);
 }
 
 async function notify(userId: string, userType: string, title: string, body: string, type = "INFO") {
@@ -1322,6 +1327,9 @@ router.post("/creator/barter/:id/applications/:appId/confirm", requireCreator, a
     );
     await client.query(`UPDATE "BarterApplication" SET status='CONFIRMED',"confirmedAt"=NOW(),"dealId"=$1 WHERE id=$2`, [dealId, req.params["appId"]]);
     await client.query("COMMIT");
+    // Shopify discount code for this barter deal — fire-and-forget (post-commit,
+    // never awaited, never throws), so a Shopify issue can't affect the live deal.
+    void generateDiscountForDeal(dealId);
     await createNotification({
       userId: a.brandId as string, userType: "BRAND", type: "BARTER_CREATOR_CONFIRMED",
       title: "Creator Confirmed!",

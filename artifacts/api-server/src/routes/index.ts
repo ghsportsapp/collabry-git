@@ -52,6 +52,7 @@ import adLeadsRouter from "./adLeads";
 import leadsRouter from "./leads";
 import adminManageAdminsRouter from "./adminManageAdmins";
 import chatbotRouter from "./chatbot";
+import shopifyRouter from "./shopify";
 import { adminGuard } from "../middleware/adminGuard";
 
 const router: IRouter = Router();
@@ -112,6 +113,7 @@ router.use(adLeadsRouter);
 router.use(leadsRouter);
 router.use(adminManageAdminsRouter);
 router.use(chatbotRouter);
+router.use(shopifyRouter);
 
 router.get("/server-time", (_req: Request, res: Response) => {
   res.json({ ts: Date.now() });

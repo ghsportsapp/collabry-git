@@ -4,6 +4,7 @@ import { useServerTime, fmtCountdown, fmtCountdownSec } from "@/hooks/useServerT
 import { Zap, Clock, CheckCircle, XCircle, MessageCircle, AlertCircle, ChevronDown, ChevronUp, ChevronRight, Package, PackageCheck, CalendarClock, PlusCircle, AlertTriangle, FileText } from "lucide-react";
 import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
 import DealChat from "@/components/DealChat";
+import ShopifyCreatorCode from "@/components/ShopifyCreatorCode";
 import DealScriptModal, { hasDealScript } from "@/components/DealScriptModal";
 import DealDeliverablesPanel from "@/components/DealDeliverablesPanel";
 import DealProgressBar from "@/components/DealProgressBar";
@@ -137,6 +138,7 @@ interface DealRow {
   reelScript?: string | null;
   storyScript?: string | null;
   postContent?: string | null;
+  shopifyCode?: string | null;
   brand: Brand | null;
 }
 interface RequestRow {
@@ -1433,6 +1435,7 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
                   <ChevronRight size={15} color="rgba(255,255,255,0.70)" />
                 </button>
               )}
+              <ShopifyCreatorCode code={d.shopifyCode} />
               <button
                 onClick={() => setOpenChat(openChat === d.id ? null : d.id)}
                 style={{
