@@ -54,6 +54,9 @@ export default function BrandShopify() {
   const [error, setError] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  // A Shopify-initiated install waiting to be linked to this brand (from
+  // ?shopify=pending&shop=… on the OAuth callback redirect).
+  const [claimShop, setClaimShop] = useState<string | null>(null);
   // Post-connect discount editing.
   const [pctEdit, setPctEdit] = useState("");
   const [savingPct, setSavingPct] = useState(false);
@@ -68,6 +71,10 @@ export default function BrandShopify() {
     const flag = sp.get("shopify");
     if (flag === "connected") setBanner({ kind: "ok", text: "Shopify store connected." });
     else if (flag === "error") setBanner({ kind: "err", text: REASON_MSG[sp.get("reason") ?? ""] ?? "Couldn't connect to Shopify." });
+    else if (flag === "pending") {
+      const shop = sp.get("shop");
+      if (shop) { setClaimShop(shop); setBanner({ kind: "ok", text: "Linking your Shopify store…" }); }
+    }
     if (flag) window.history.replaceState({}, "", window.location.pathname);
   }, []);
 
@@ -87,6 +94,26 @@ export default function BrandShopify() {
 
   useEffect(() => { if (brandId) loadStatus(); }, [brandId, loadStatus]);
   useEffect(() => { if (status?.connected) loadAttribution(); }, [status?.connected, loadAttribution]);
+
+  // Claim a Shopify-initiated install (?shopify=pending&shop=…) for this brand.
+  useEffect(() => {
+    if (!claimShop || !brandId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await apiFetch("/api/shopify/claim", { method: "POST", body: JSON.stringify({ shop: claimShop }) });
+        const d = await r.json();
+        if (cancelled) return;
+        if (r.ok) { setBanner({ kind: "ok", text: "Shopify store connected." }); loadStatus(); }
+        else setBanner({ kind: "err", text: d.error ?? "Couldn't link that Shopify store." });
+      } catch {
+        if (!cancelled) setBanner({ kind: "err", text: "Network error linking your Shopify store." });
+      } finally {
+        if (!cancelled) setClaimShop(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [claimShop, brandId, apiFetch, loadStatus]);
 
   const handleConnect = async () => {
     setError("");

@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS "ShopifyAttributedOrder" (
   UNIQUE ("shopDomain", "orderId")
 );
 
+-- Shopify-initiated installs: a merchant who installs from the App listing before
+-- linking a Collabry brand. The encrypted offline token is parked here until a
+-- logged-in brand claims it, at which point the row is moved into ShopifyConnection.
+CREATE TABLE IF NOT EXISTS "ShopifyPendingInstall" (
+  id               text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  "shopDomain"     text        NOT NULL UNIQUE,            -- e.g. acme.myshopify.com
+  "accessTokenEnc" text        NOT NULL,                  -- iv:authTag:ciphertext (base64url parts)
+  scope            text,
+  "installedAt"    timestamptz NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS "idx_shopifycode_brand_code" ON "ShopifyDiscountCode" ("brandId", code);
 CREATE INDEX IF NOT EXISTS "idx_shopifyorder_creator"   ON "ShopifyAttributedOrder" ("creatorId");
 CREATE INDEX IF NOT EXISTS "idx_shopifyorder_deal"      ON "ShopifyAttributedOrder" ("dealId");

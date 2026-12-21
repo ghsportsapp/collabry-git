@@ -79,6 +79,17 @@ export async function ensureShopifyTables(): Promise<void> {
       "createdAt"   timestamptz   NOT NULL DEFAULT NOW(),
       UNIQUE ("shopDomain", "orderId")
     )`);
+  // Shopify-initiated installs (merchant installs from the App listing before
+  // linking a Collabry brand). The encrypted token is parked here until a
+  // logged-in brand claims it, at which point the row moves into ShopifyConnection.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS "ShopifyPendingInstall" (
+      id               text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      "shopDomain"     text        NOT NULL UNIQUE,
+      "accessTokenEnc" text        NOT NULL,
+      scope            text,
+      "installedAt"    timestamptz NOT NULL DEFAULT NOW()
+    )`);
   await pool.query(`CREATE INDEX IF NOT EXISTS "idx_shopifycode_brand_code" ON "ShopifyDiscountCode" ("brandId", code)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS "idx_shopifyorder_creator" ON "ShopifyAttributedOrder" ("creatorId")`);
   await pool.query(`CREATE INDEX IF NOT EXISTS "idx_shopifyorder_deal" ON "ShopifyAttributedOrder" ("dealId")`);
@@ -88,10 +99,12 @@ export async function ensureShopifyTables(): Promise<void> {
 // ── In-memory OAuth state store (state → { brandId, expiresAt }) ──────────────
 // Mirrors routes/instagram.ts. The install state binds the OAuth round-trip to
 // the brand that started it, so the cookieless callback knows whom to connect.
+// brandId is null for a Shopify-initiated install (started from the App listing,
+// before any brand is linked) — the callback parks it as a pending install.
 // NOTE: in-memory, so it does not survive a restart or span multiple instances;
 // an interrupted install simply retries. (Fine for a single pm2 process.)
 
-const installStates = new Map<string, { brandId: string; discountPercent: number; expiresAt: number }>();
+const installStates = new Map<string, { brandId: string | null; discountPercent: number; expiresAt: number }>();
 const STATE_TTL = 10 * 60 * 1000;
 
 setInterval(() => {
@@ -213,6 +226,34 @@ router.get("/shopify/connect", requireBrand, async (req: Request, res: Response)
   res.json({ url: buildInstallUrl(shop, state) });
 });
 
+// Shopify-initiated install entry point. This is the app's "App URL": when a
+// merchant installs (or opens) the app, Shopify loads this with a signed query
+// (shop, hmac, …). We must IMMEDIATELY start OAuth here (not render a page), so
+// the App Store "immediately authenticates after install" check passes. There is
+// no brand bound yet — the state carries brandId=null and the callback parks the
+// token as a pending install for a logged-in brand to claim afterwards.
+router.get("/shopify/install", async (req: Request, res: Response): Promise<void> => {
+  if (!isShopifyConfigured() || !isTokenEncryptionConfigured()) {
+    res.status(503).send("Shopify is not configured on this server.");
+    return;
+  }
+  const q = req.query as Record<string, string>;
+  // Verify Shopify's signature on the request query before trusting `shop`.
+  if (!verifyOAuthHmac(q)) {
+    logger.warn({ shop: q["shop"] }, "Shopify install: HMAC check failed");
+    res.status(400).send("Invalid request signature.");
+    return;
+  }
+  const shop = normalizeShopDomain(q["shop"]);
+  if (!shop) {
+    res.status(400).send("Invalid shop domain.");
+    return;
+  }
+  const state = crypto.randomBytes(24).toString("hex");
+  installStates.set(state, { brandId: null, discountPercent: 10, expiresAt: Date.now() + STATE_TTL });
+  res.redirect(buildInstallUrl(shop, state));
+});
+
 router.get("/shopify/callback", async (req: Request, res: Response): Promise<void> => {
   const q = req.query as Record<string, string>;
   const fail = (reason: string) => res.redirect(`${SHOPIFY_PAGE}?shopify=error&reason=${reason}`);
@@ -232,6 +273,23 @@ router.get("/shopify/callback", async (req: Request, res: Response): Promise<voi
     // 3. Exchange code → offline token, store encrypted (upsert per brand).
     const { accessToken, scope } = await exchangeCodeForToken(shop, q["code"]);
     const tokenEnc = encryptToken(accessToken);
+
+    // 3a. Shopify-initiated install (no brand bound yet): park the connection as
+    // a pending install for a logged-in brand to claim on the Shopify page.
+    if (!stateEntry.brandId) {
+      await pool.query(
+        `INSERT INTO "ShopifyPendingInstall" ("shopDomain","accessTokenEnc",scope,"installedAt")
+         VALUES ($1,$2,$3,NOW())
+         ON CONFLICT ("shopDomain") DO UPDATE
+           SET "accessTokenEnc"=EXCLUDED."accessTokenEnc",
+               scope=EXCLUDED.scope,
+               "installedAt"=NOW()`,
+        [shop, tokenEnc, scope || shopifyScopes()],
+      );
+      await registerWebhooks(shop, accessToken);
+      res.redirect(`${SHOPIFY_PAGE}?shopify=pending&shop=${encodeURIComponent(shop)}`);
+      return;
+    }
 
     try {
       await pool.query(
@@ -269,6 +327,55 @@ router.post("/shopify/disconnect", requireBrand, async (req: Request, res: Respo
     [brandId],
   );
   res.json({ ok: true });
+});
+
+// Claim a Shopify-initiated install: a logged-in brand links a store that was
+// installed from the App listing (parked in ShopifyPendingInstall) to itself,
+// moving the encrypted token into ShopifyConnection.
+router.post("/shopify/claim", requireBrand, async (req: Request, res: Response): Promise<void> => {
+  const brandId = (req as any).brandId as string;
+  if (!isShopifyConfigured() || !isTokenEncryptionConfigured()) {
+    res.status(503).json({ error: "Shopify is not configured on this server." });
+    return;
+  }
+  const shop = normalizeShopDomain((req.body as any)?.shop ?? (req.query["shop"] as string) ?? "");
+  if (!shop) { res.status(400).json({ error: "Invalid Shopify store domain." }); return; }
+
+  const pending = await pool.query(
+    `SELECT "accessTokenEnc", scope FROM "ShopifyPendingInstall" WHERE "shopDomain"=$1`,
+    [shop],
+  );
+  if (pending.rows.length === 0) {
+    res.status(404).json({ error: "No pending Shopify install found for that store." });
+    return;
+  }
+  const { accessTokenEnc, scope } = pending.rows[0];
+
+  try {
+    await pool.query(
+      `INSERT INTO "ShopifyConnection" ("brandId","shopDomain","accessTokenEnc",scope,"discountPercent",status,"installedAt","updatedAt")
+       VALUES ($1,$2,$3,$4,10,'ACTIVE',NOW(),NOW())
+       ON CONFLICT ("brandId") DO UPDATE
+         SET "shopDomain"=EXCLUDED."shopDomain",
+             "accessTokenEnc"=EXCLUDED."accessTokenEnc",
+             scope=EXCLUDED.scope,
+             status='ACTIVE',
+             "updatedAt"=NOW()`,
+      [brandId, shop, accessTokenEnc, scope || shopifyScopes()],
+    );
+  } catch (err: any) {
+    // shopDomain is UNIQUE — the store is already linked to a different brand.
+    if (err?.code === "23505") {
+      logger.warn({ shop, brandId }, "Shopify claim: shop already linked to another brand");
+      res.status(409).json({ error: "That Shopify store is already connected to another Collabry account." });
+      return;
+    }
+    throw err;
+  }
+
+  await pool.query(`DELETE FROM "ShopifyPendingInstall" WHERE "shopDomain"=$1`, [shop]);
+  logger.info({ shop, brandId }, "Shopify pending install claimed by brand");
+  res.json({ ok: true, shopDomain: shop });
 });
 
 // ── Webhooks (public, HMAC-verified against raw body) ─────────────────────────
