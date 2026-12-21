@@ -627,7 +627,14 @@ export default function AdminCreatorOnboarding() {
           </div>
           <div className="flex-1 min-w-0">
             <h2 className="text-white font-bold text-xl">{c.fullName}</h2>
-            <p className="text-white/70 text-sm">@{c.instagramHandle}</p>
+            <a
+              href={`https://instagram.com/${String(c.instagramHandle ?? "").replace(/^@+/, "")}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block w-fit text-white/70 text-sm cursor-pointer hover:text-white hover:underline transition-colors"
+            >
+              @{String(c.instagramHandle ?? "").replace(/^@+/, "")}
+            </a>
             {c.email && <p className="text-white/70 text-xs mt-0.5">{c.email}</p>}
             <p className="text-white/70 text-xs mt-1">{c.followerCount?.toLocaleString("en-IN")} followers</p>
             {(c.city || c.state) && (
