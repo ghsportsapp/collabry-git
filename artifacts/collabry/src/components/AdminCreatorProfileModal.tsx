@@ -90,7 +90,15 @@ export default function AdminCreatorProfileModal({ creatorId, onBack }: { creato
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-white font-bold text-xl truncate">{c.fullName}</h2>
-                  <p className="text-sm font-semibold" style={{ color: PINK }}>@{c.instagramHandle}</p>
+                  <a
+                    href={`https://instagram.com/${String(c.instagramHandle).replace(/^@+/, "")}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm font-semibold cursor-pointer hover:underline hover:opacity-80 transition-opacity"
+                    style={{ color: PINK }}
+                  >
+                    @{String(c.instagramHandle).replace(/^@+/, "")}
+                  </a>
                   <p className="text-white/70 text-xs mt-0.5">{c.followerCount?.toLocaleString("en-IN")} followers</p>
                   {(c.city || c.state) && (
                     <p className="text-xs mt-1 font-medium flex items-center gap-1" style={{ color: PINK }}>
