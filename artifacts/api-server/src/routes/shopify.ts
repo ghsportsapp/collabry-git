@@ -7,22 +7,21 @@ import {
   isShopifyConfigured,
   normalizeShopDomain,
   shopifyScopes,
-  validateAdminToken,
-  fetchGrantedScopes,
-  missingRequiredScopes,
+  validateConnection,
+  ShopifyConnectError,
 } from "../lib/shopify";
 
 /**
- * Shopify integration — custom-app (merchant Admin API token) model.
+ * Shopify integration — custom-app CLIENT CREDENTIALS model.
  *
- * Each brand creates a custom app in their own Shopify admin, grants
- * read_orders + write_discounts, and pastes the Admin API token + store domain
- * here. Collabry uses the token to create per-creator coupon codes (on deal
- * activation) and to poll orders for attribution (lib/jobs/shopifyOrderPoll.ts).
- * No OAuth, no webhooks, no App Store.
+ * Each brand creates a custom app in their own Shopify org and pastes its
+ * Client ID + Client secret here. Collabry mints short-lived Admin API tokens
+ * server-side (client_credentials grant) to create per-creator coupon codes (on
+ * deal activation) and poll orders for attribution (lib/jobs/shopifyOrderPoll.ts).
+ * No OAuth redirect/callback, no webhooks, no App Store.
  *
- * All endpoints are brand-authenticated (requireBrand). The token is encrypted
- * at rest (AES-256-GCM, lib/shopifyCrypto.ts) and never logged or returned.
+ * All endpoints are brand-authenticated (requireBrand). The Client secret and
+ * minted tokens are encrypted at rest (AES-256-GCM) and never logged or returned.
  */
 const router: IRouter = Router();
 
@@ -34,7 +33,10 @@ export async function ensureShopifyTables(): Promise<void> {
       id               text          PRIMARY KEY DEFAULT gen_random_uuid()::text,
       "brandId"        text          NOT NULL UNIQUE REFERENCES "Brand"(id),
       "shopDomain"     text          NOT NULL UNIQUE,
-      "accessTokenEnc" text          NOT NULL,
+      "clientId"       text,
+      "clientSecretEnc" text,
+      "accessTokenEnc" text,
+      "tokenExpiresAt" timestamptz,
       scope            text,
       "discountPercent" numeric(5,2) NOT NULL DEFAULT 10,
       status           text          NOT NULL DEFAULT 'ACTIVE',
@@ -45,6 +47,13 @@ export async function ensureShopifyTables(): Promise<void> {
   // Columns added after the table first shipped.
   await pool.query(`ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "discountPercent" numeric(5,2) NOT NULL DEFAULT 10`);
   await pool.query(`ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "lastPolledAt" timestamptz`);
+  // Client-credentials model: app Client ID + encrypted Client secret, plus the
+  // cached minted Admin API token and its expiry. accessTokenEnc is now nullable
+  // (minted on demand) — drop the legacy NOT NULL from the static-token model.
+  await pool.query(`ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "clientId" text`);
+  await pool.query(`ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "clientSecretEnc" text`);
+  await pool.query(`ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "tokenExpiresAt" timestamptz`);
+  await pool.query(`ALTER TABLE "ShopifyConnection" ALTER COLUMN "accessTokenEnc" DROP NOT NULL`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS "ShopifyDiscountCode" (
       id                  text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
@@ -98,7 +107,7 @@ async function getConnectionByBrand(brandId: string): Promise<any | null> {
   return r.rows[0] ?? null;
 }
 
-// ── Status / connect-token / attribution / disconnect ─────────────────────────
+// ── Status / connect / attribution / disconnect ──────────────────────────────
 
 router.get("/shopify/status", requireBrand, async (req: Request, res: Response): Promise<void> => {
   const brandId = (req as any).brandId as string;
@@ -112,66 +121,71 @@ router.get("/shopify/status", requireBrand, async (req: Request, res: Response):
   });
 });
 
-// Connect a store by pasting its Admin API token (custom app). We validate the
-// token with a live Admin API call before storing it encrypted.
-router.post("/shopify/connect-token", requireBrand, async (req: Request, res: Response): Promise<void> => {
+// Connect a store with its custom app's Client ID + Client secret. We validate
+// the credentials by minting a token, checking Protected Customer Data access and
+// the required Admin API scopes, then store the (encrypted) secret + cached token.
+router.post("/shopify/connect", requireBrand, async (req: Request, res: Response): Promise<void> => {
   const brandId = (req as any).brandId as string;
   if (!isShopifyConfigured() || !isTokenEncryptionConfigured()) {
     res.status(503).json({ error: "Shopify is not configured on this server." });
     return;
   }
   const shop = normalizeShopDomain((req.body as any)?.shopDomain ?? "");
-  const accessToken = typeof (req.body as any)?.accessToken === "string" ? (req.body as any).accessToken.trim() : "";
+  const clientId = typeof (req.body as any)?.clientId === "string" ? (req.body as any).clientId.trim() : "";
+  const clientSecret = typeof (req.body as any)?.clientSecret === "string" ? (req.body as any).clientSecret.trim() : "";
   if (!shop) {
     res.status(400).json({ error: "Enter a valid Shopify store domain (e.g. your-store.myshopify.com)." });
     return;
   }
-  if (!accessToken) {
-    res.status(400).json({ error: "Paste your Admin API access token." });
+  if (!clientId || !clientSecret) {
+    res.status(400).json({ error: "Enter your Shopify app's Client ID and Client secret." });
     return;
   }
 
-  // Validate the token against Shopify before trusting it.
-  const shopName = await validateAdminToken(shop, accessToken);
-  if (!shopName) {
-    res.status(400).json({
-      error: "Couldn't connect. Make sure the token is correct and the app has read_orders + write_discounts, then try again.",
-    });
+  // Validate: mint a token, check PCD access + required scopes.
+  let minted: { token: string; expiresAt: Date; scope: string };
+  try {
+    minted = await validateConnection(shop, clientId, clientSecret);
+  } catch (err: any) {
+    if (err instanceof ShopifyConnectError) {
+      if (err.code === "PCD_NOT_ENABLED") {
+        res.status(400).json({ error: "Enable Protected customer data access (Level 1) in your Shopify Dev Dashboard → Settings → Access requests, then reconnect." });
+        return;
+      }
+      if (err.code === "MISSING_SCOPES") {
+        const names = err.missing.join(" and ");
+        const noun = err.missing.length > 1 ? "scopes" : "scope";
+        res.status(400).json({ error: `Your app is missing the ${names} Admin API ${noun}. Add ${err.missing.length > 1 ? "them" : "it"} to the app version, Release, reinstall, then reconnect.` });
+        return;
+      }
+      // SCOPES_UNKNOWN
+      res.status(400).json({ error: "Couldn't verify the app's Admin API scopes. Please try again." });
+      return;
+    }
+    // Mint failure (invalid_client, shop_not_permitted, wrong domain, etc.).
+    logger.warn({ brandId, shop, reason: String(err?.message ?? err) }, "Shopify connect validation failed");
+    res.status(400).json({ error: "Couldn't connect to Shopify. Check your Client ID, Client secret and store domain, then try again." });
     return;
   }
 
-  // Require the token actually carry the scopes we need (read_orders +
-  // write_discounts). Don't save a connection that can't poll orders or mint codes.
-  const granted = await fetchGrantedScopes(shop, accessToken);
-  if (granted === null) {
-    res.status(400).json({
-      error: "Couldn't verify the token's permissions. Make sure the app has read_orders + write_discounts, then try again.",
-    });
-    return;
-  }
-  const missing = missingRequiredScopes(granted);
-  if (missing.length > 0) {
-    const names = missing.join(" and ");
-    const noun = missing.length > 1 ? "permissions" : "permission";
-    res.status(400).json({
-      error: `This token is missing the ${names} ${noun}. In your Shopify custom app, add ${missing.length > 1 ? "them" : "it"} under Admin API scopes, reinstall, copy the new token, and reconnect.`,
-    });
-    return;
-  }
-
-  const tokenEnc = encryptToken(accessToken);
+  const clientSecretEnc = encryptToken(clientSecret);
+  const tokenEnc = encryptToken(minted.token);
   try {
     await pool.query(
-      `INSERT INTO "ShopifyConnection" ("brandId","shopDomain","accessTokenEnc",scope,status,"installedAt","updatedAt","lastPolledAt")
-       VALUES ($1,$2,$3,$4,'ACTIVE',NOW(),NOW(),NOW())
+      `INSERT INTO "ShopifyConnection"
+         ("brandId","shopDomain","clientId","clientSecretEnc","accessTokenEnc","tokenExpiresAt",scope,status,"installedAt","updatedAt","lastPolledAt")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'ACTIVE',NOW(),NOW(),NOW())
        ON CONFLICT ("brandId") DO UPDATE
          SET "shopDomain"=EXCLUDED."shopDomain",
+             "clientId"=EXCLUDED."clientId",
+             "clientSecretEnc"=EXCLUDED."clientSecretEnc",
              "accessTokenEnc"=EXCLUDED."accessTokenEnc",
+             "tokenExpiresAt"=EXCLUDED."tokenExpiresAt",
              scope=EXCLUDED.scope,
              status='ACTIVE',
              "updatedAt"=NOW(),
              "lastPolledAt"=NOW()`,
-      [brandId, shop, tokenEnc, shopifyScopes()],
+      [brandId, shop, clientId, clientSecretEnc, tokenEnc, minted.expiresAt, minted.scope || shopifyScopes()],
     );
   } catch (err: any) {
     // shopDomain is UNIQUE — the store is already linked to a different brand.
@@ -181,7 +195,7 @@ router.post("/shopify/connect-token", requireBrand, async (req: Request, res: Re
     }
     throw err;
   }
-  logger.info({ brandId, shop }, "Shopify store connected via Admin API token");
+  logger.info({ brandId, shop }, "Shopify store connected via client credentials");
   res.json({ ok: true, shopDomain: shop });
 });
 

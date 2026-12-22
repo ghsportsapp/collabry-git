@@ -35,14 +35,14 @@ interface Attribution {
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
 const CONNECT_ERROR =
-  "Couldn't connect. Make sure the token is correct and the app has read_orders + write_discounts, then try again.";
+  "Couldn't connect to Shopify. Check your Client ID, Client secret and store domain, then try again.";
 
 const HOW_TO_STEPS = [
-  "In your Shopify admin, go to Settings → Apps and sales channels → Develop apps.",
-  'Create an app and name it "Collabry".',
-  "Open Configuration → Admin API scopes, enable read_orders and write_discounts, then Save.",
-  "Install the app, then reveal and copy the Admin API access token (starts with shpat_…).",
-  "Paste it below along with your store domain.",
+  "In your Shopify admin, go to Settings → Apps → Develop apps (this opens the Shopify Dev Dashboard) and create an app named \"Collabry Sync\".",
+  "In the app version, set the Admin API scopes read_orders and write_discounts, then Release.",
+  "Go to Settings → Access requests → Protected customer data access → Manage, and enable Level 1.",
+  "Open Installs → Install app and select your store.",
+  "Copy the Client ID and Client secret and paste them here with your store domain.",
 ];
 
 export default function BrandShopify() {
@@ -52,8 +52,9 @@ export default function BrandShopify() {
   const [status, setStatus] = useState<Status | null>(null);
   const [attribution, setAttribution] = useState<Attribution | null>(null);
   const [shopInput, setShopInput] = useState("");
-  const [tokenInput, setTokenInput] = useState("");
-  const [showToken, setShowToken] = useState(false);
+  const [clientIdInput, setClientIdInput] = useState("");
+  const [clientSecretInput, setClientSecretInput] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
   const [showHowTo, setShowHowTo] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
@@ -78,18 +79,20 @@ export default function BrandShopify() {
   const handleConnect = async () => {
     setError("");
     const shopDomain = shopInput.trim();
-    const accessToken = tokenInput.trim();
+    const clientId = clientIdInput.trim();
+    const clientSecret = clientSecretInput.trim();
     if (!shopDomain) { setError("Enter your Shopify store domain."); return; }
-    if (!accessToken) { setError("Paste your Admin API access token."); return; }
+    if (!clientId || !clientSecret) { setError("Enter your Shopify app's Client ID and Client secret."); return; }
     setConnecting(true);
     try {
-      const r = await apiFetch("/api/shopify/connect-token", {
+      const r = await apiFetch("/api/shopify/connect", {
         method: "POST",
-        body: JSON.stringify({ shopDomain, accessToken }),
+        body: JSON.stringify({ shopDomain, clientId, clientSecret }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setError(d.error ?? CONNECT_ERROR); setConnecting(false); return; }
-      setTokenInput("");
+      setClientIdInput("");
+      setClientSecretInput("");
       setShopInput("");
       setBanner({ kind: "ok", text: "Shopify store connected." });
       await loadStatus();
@@ -153,7 +156,7 @@ export default function BrandShopify() {
           <div className="p-5" style={card}>
             <h2 className="text-white font-semibold text-lg mb-1">Connect your Shopify store</h2>
             <p className="text-white/60 text-sm mb-5">
-              Paste your store's Admin API token so Collabry can create creator coupon codes and track the sales each creator drives.
+              Paste your store's custom-app Client ID and Client secret so Collabry can create creator coupon codes and track the sales each creator drives.
             </p>
 
             <label className="block text-white/80 text-sm mb-1.5">Store domain</label>
@@ -165,13 +168,24 @@ export default function BrandShopify() {
               style={inputStyle}
             />
 
-            <label className="block text-white/80 text-sm mb-1.5">Admin API access token</label>
+            <label className="block text-white/80 text-sm mb-1.5">Shopify API Client ID</label>
+            <input
+              value={clientIdInput}
+              onChange={(e) => { setClientIdInput(e.target.value); setError(""); }}
+              placeholder="e.g. 1a2b3c4d5e6f7g8h9i0j…"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full bg-transparent rounded-lg px-4 py-3 text-white text-sm outline-none placeholder:text-white/40 font-mono mb-4"
+              style={inputStyle}
+            />
+
+            <label className="block text-white/80 text-sm mb-1.5">Shopify API Client secret</label>
             <div className="relative mb-4">
               <input
-                type={showToken ? "text" : "password"}
-                value={tokenInput}
-                onChange={(e) => { setTokenInput(e.target.value); setError(""); }}
-                placeholder="shpat_…"
+                type={showSecret ? "text" : "password"}
+                value={clientSecretInput}
+                onChange={(e) => { setClientSecretInput(e.target.value); setError(""); }}
+                placeholder="Client secret"
                 autoComplete="off"
                 spellCheck={false}
                 className="w-full bg-transparent rounded-lg px-4 py-3 pr-11 text-white text-sm outline-none placeholder:text-white/40 font-mono"
@@ -179,11 +193,11 @@ export default function BrandShopify() {
               />
               <button
                 type="button"
-                onClick={() => setShowToken((v) => !v)}
-                aria-label={showToken ? "Hide token" : "Show token"}
+                onClick={() => setShowSecret((v) => !v)}
+                aria-label={showSecret ? "Hide secret" : "Show secret"}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white/80"
               >
-                {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
 

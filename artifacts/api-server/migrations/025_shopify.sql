@@ -9,13 +9,18 @@ BEGIN;
 
 -- One connected Shopify store per brand. The access token is stored ENCRYPTED
 -- (AES-256-GCM via lib/shopifyCrypto.ts) — never plaintext.
--- Custom-app model: the brand pastes a merchant Admin API token (read_orders +
--- write_discounts). The token is stored ENCRYPTED (AES-256-GCM) — never plaintext.
+-- Custom-app CLIENT CREDENTIALS model: the brand pastes their custom app's
+-- Client ID + Client secret. We mint short-lived (~24h) Admin API tokens via the
+-- client_credentials grant and cache them here. The Client secret and the cached
+-- token are stored ENCRYPTED (AES-256-GCM) — never plaintext. clientId is as-is.
 CREATE TABLE IF NOT EXISTS "ShopifyConnection" (
   id               text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
   "brandId"        text        NOT NULL UNIQUE REFERENCES "Brand"(id),
   "shopDomain"     text        NOT NULL UNIQUE,            -- e.g. acme.myshopify.com
-  "accessTokenEnc" text         NOT NULL,                  -- iv:authTag:ciphertext (base64url parts)
+  "clientId"       text,                                  -- custom app Client ID (stored as-is)
+  "clientSecretEnc" text,                                 -- iv:authTag:ciphertext (base64url parts)
+  "accessTokenEnc" text,                                  -- cached minted Admin API token (encrypted)
+  "tokenExpiresAt" timestamptz,                           -- cached token expiry (now + expires_in - 5m)
   scope            text,
   "discountPercent" numeric(5,2) NOT NULL DEFAULT 10,       -- legacy per-brand default (unused; coupon % is now per-collab)
   status           text        NOT NULL DEFAULT 'ACTIVE',  -- ACTIVE | UNINSTALLED
@@ -23,6 +28,13 @@ CREATE TABLE IF NOT EXISTS "ShopifyConnection" (
   "updatedAt"      timestamptz NOT NULL DEFAULT NOW(),
   "lastPolledAt"   timestamptz                             -- order-poll cursor (updated_at_min)
 );
+
+-- Client-credentials columns (idempotent for stores created under the earlier
+-- static-token model). accessTokenEnc becomes nullable (minted on demand).
+ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "clientId" text;
+ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "clientSecretEnc" text;
+ALTER TABLE "ShopifyConnection" ADD COLUMN IF NOT EXISTS "tokenExpiresAt" timestamptz;
+ALTER TABLE "ShopifyConnection" ALTER COLUMN "accessTokenEnc" DROP NOT NULL;
 
 -- One discount code per deal, mapping the code a creator shares back to the
 -- creator + brand for attribution.

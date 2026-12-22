@@ -1,8 +1,7 @@
 import { pool } from "@workspace/db";
 import { logger } from "../logger";
 import { safeTick } from "../jobRunner";
-import { isShopifyConfigured, adminApiFetch } from "../shopify";
-import { decryptToken } from "../shopifyCrypto";
+import { isShopifyConfigured, adminApiFetch, type ShopifyConn } from "../shopify";
 
 /**
  * Shopify order-attribution poller (custom-app model, replaces webhooks).
@@ -36,16 +35,10 @@ function nextPageInfo(linkHeader: string | null): string | null {
   return null;
 }
 
-async function pollConnection(conn: {
-  brandId: string;
-  shopDomain: string;
-  accessTokenEnc: string;
-  lastPolledAt: Date | null;
-}): Promise<void> {
-  const token = decryptToken(conn.accessTokenEnc);
+async function pollConnection(conn: ShopifyConn, lastPolledAt: Date | null): Promise<void> {
   const pollStartedAt = new Date();
   const sinceIso = new Date(
-    conn.lastPolledAt ? conn.lastPolledAt.getTime() : Date.now() - INITIAL_LOOKBACK_MS,
+    lastPolledAt ? lastPolledAt.getTime() : Date.now() - INITIAL_LOOKBACK_MS,
   ).toISOString();
 
   // Load this brand's ACTIVE codes once (case-insensitive lookup map).
@@ -65,7 +58,7 @@ async function pollConnection(conn: {
 
   let path = `orders.json?status=any&limit=${PAGE_SIZE}&updated_at_min=${encodeURIComponent(sinceIso)}&fields=${ORDER_FIELDS}`;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await adminApiFetch(conn.shopDomain, token, path);
+    const res = await adminApiFetch(conn, path);
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       logger.warn({ shop: conn.shopDomain, status: res.status, text }, "Shopify order poll: fetch failed");
@@ -110,17 +103,21 @@ async function pollConnection(conn: {
 export async function runShopifyOrderPoll(): Promise<void> {
   if (!isShopifyConfigured()) return;
   const conns = await pool.query(
-    `SELECT "brandId", "shopDomain", "accessTokenEnc", "lastPolledAt"
+    `SELECT "brandId", "shopDomain", "clientId", "clientSecretEnc", "accessTokenEnc", "tokenExpiresAt", "lastPolledAt"
        FROM "ShopifyConnection" WHERE status='ACTIVE'`,
   );
   for (const c of conns.rows) {
+    if (!c.clientId || !c.clientSecretEnc) continue; // legacy/incomplete — awaits reconnect
     try {
-      await pollConnection({
+      const conn: ShopifyConn = {
         brandId: c.brandId,
         shopDomain: c.shopDomain,
-        accessTokenEnc: c.accessTokenEnc,
-        lastPolledAt: c.lastPolledAt ? new Date(c.lastPolledAt) : null,
-      });
+        clientId: c.clientId,
+        clientSecretEnc: c.clientSecretEnc,
+        accessTokenEnc: c.accessTokenEnc ?? null,
+        tokenExpiresAt: c.tokenExpiresAt ? new Date(c.tokenExpiresAt) : null,
+      };
+      await pollConnection(conn, c.lastPolledAt ? new Date(c.lastPolledAt) : null);
     } catch (err) {
       // Per-connection isolation — one bad store never blocks the others.
       logger.error({ err, shop: c.shopDomain }, "Shopify order poll failed for connection");

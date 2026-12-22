@@ -1,23 +1,32 @@
-// Shopify integration helpers — custom-app (merchant Admin API token) model.
+// Shopify integration helpers — custom-app CLIENT CREDENTIALS model.
 //
-// Each brand creates a custom app inside their own Shopify admin, grants
-// read_orders + write_discounts, and pastes the Admin API access token + store
-// domain into Collabry. We use that token to create per-creator coupon codes and
-// to poll orders for attribution. There is NO OAuth, no public app, no webhooks.
+// Shopify no longer issues static Admin API tokens for Dev Dashboard custom apps.
+// Each brand creates a custom app in THEIR OWN Shopify org and pastes the app's
+// Client ID + Client secret into Collabry. We use the client_credentials grant
+// (app + store in the same org) to mint short-lived (~24h) Admin API tokens
+// server-side, caching and refreshing them as needed. We use those tokens to
+// create per-creator coupon codes and to poll orders for attribution. There is NO
+// OAuth redirect/callback, no public app, no webhooks.
 //
 // Scope of this module: configuration, shop-domain validation, a thin Admin API
-// fetch wrapper, token validation, coupon-percent parsing, and per-deal discount
-// code creation. Order polling lives in lib/jobs/shopifyOrderPoll.ts.
+// fetch wrapper, token minting/validation, coupon-percent parsing, and per-deal
+// discount code creation. Order polling lives in lib/jobs/shopifyOrderPoll.ts.
 
 import crypto from "crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import { decryptToken, isTokenEncryptionConfigured } from "./shopifyCrypto";
+import { encryptToken, decryptToken, isTokenEncryptionConfigured } from "./shopifyCrypto";
 
 const DEFAULT_API_VERSION = "2025-01";
-// The custom app must be configured (in the merchant's Shopify admin) with these
+// API version used for the connect-time orders probe (Protected Customer Data
+// gate). Pinned per spec, independent of the default used for discount mutations.
+const PCD_PROBE_API_VERSION = "2026-10";
+// The custom app must be configured (in the merchant's Shopify org) with these
 // Admin API scopes. Stored on the connection for reference/display only.
 const REQUIRED_SCOPES = "read_orders,write_discounts";
+// Refresh margin: treat a cached token as expired this long before its real
+// expiry so an in-flight request never races the boundary.
+const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 // ── Configuration ──────────────────────────────────────────────────────────
 
@@ -76,58 +85,125 @@ export function parseCouponPercent(
   return { percent: r };
 }
 
+// ── Connection shape + token minting ─────────────────────────────────────────
+
+/** A brand's Shopify connection, as the Admin API helpers need it. The two
+ *  *Enc fields are AES-256-GCM ciphertext (lib/shopifyCrypto). accessTokenEnc /
+ *  tokenExpiresAt are the cached minted Admin API token and are mutated in place
+ *  by getValidAdminToken when it refreshes. */
+export interface ShopifyConn {
+  brandId: string;
+  shopDomain: string;
+  clientId: string;
+  clientSecretEnc: string;
+  accessTokenEnc: string | null;
+  tokenExpiresAt: Date | null;
+}
+
+/**
+ * Mint a short-lived Admin API token via the client_credentials grant (app +
+ * store in the same Shopify org). Throws Error carrying Shopify's response body
+ * on non-200 (invalid_client, shop_not_permitted, etc.).
+ */
+export async function mintAdminToken(
+  shop: string,
+  clientId: string,
+  clientSecret: string,
+): Promise<{ accessToken: string; scope: string; expiresIn: number }> {
+  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+    }).toString(),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`Shopify token mint failed (${res.status}): ${text}`);
+  let body: any;
+  try { body = JSON.parse(text); } catch { throw new Error("Shopify token mint returned invalid JSON"); }
+  if (!body?.access_token) throw new Error("Shopify token mint returned no access_token");
+  return { accessToken: body.access_token, scope: body.scope ?? "", expiresIn: Number(body.expires_in) || 0 };
+}
+
+/** Compute the stored expiry for a freshly minted token (now + ttl − margin). */
+function tokenExpiryFrom(expiresIn: number): Date {
+  const ttlMs = (expiresIn > 0 ? expiresIn : 24 * 60 * 60) * 1000;
+  return new Date(Date.now() + ttlMs - TOKEN_REFRESH_MARGIN_MS);
+}
+
+/**
+ * Return a valid Admin API token for the connection, minting a new one if the
+ * cached token is absent or within the refresh margin of expiry. On a fresh mint
+ * it persists the new ciphertext + expiry and mutates `conn` in place so repeat
+ * calls in the same request reuse it. Throws if minting fails.
+ */
+export async function getValidAdminToken(conn: ShopifyConn): Promise<string> {
+  const now = Date.now();
+  if (conn.accessTokenEnc && conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() > now + TOKEN_REFRESH_MARGIN_MS) {
+    return decryptToken(conn.accessTokenEnc);
+  }
+  const secret = decryptToken(conn.clientSecretEnc);
+  const minted = await mintAdminToken(conn.shopDomain, conn.clientId, secret);
+  const expiresAt = tokenExpiryFrom(minted.expiresIn);
+  const enc = encryptToken(minted.accessToken);
+  await pool.query(
+    `UPDATE "ShopifyConnection" SET "accessTokenEnc"=$1, "tokenExpiresAt"=$2, "updatedAt"=NOW() WHERE "brandId"=$3`,
+    [enc, expiresAt, conn.brandId],
+  );
+  conn.accessTokenEnc = enc;
+  conn.tokenExpiresAt = expiresAt;
+  return minted.accessToken;
+}
+
 // ── Admin API ────────────────────────────────────────────────────────────────
 
-/** Thin Admin REST/GraphQL fetch. `path` is version-relative, e.g. "orders.json". */
-export async function adminApiFetch(
+/** Low-level Admin fetch with an explicit token. `path` is version-relative. */
+function rawAdminFetch(
   shop: string,
-  accessToken: string,
+  token: string,
   path: string,
   init?: RequestInit,
+  apiVersion?: string,
 ): Promise<Response> {
-  return fetch(`https://${shop}/admin/api/${shopifyApiVersion()}/${path}`, {
+  return fetch(`https://${shop}/admin/api/${apiVersion ?? shopifyApiVersion()}/${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
-      "X-Shopify-Access-Token": accessToken,
+      "X-Shopify-Access-Token": token,
       ...(init?.headers ?? {}),
     },
   });
 }
 
 /**
- * Validate a merchant Admin API token with a cheap authenticated call
- * (`{ shop { name } }`). Returns the shop name on success, or null if the token
- * is missing/invalid or lacks access. Never throws.
+ * Thin Admin REST/GraphQL fetch for a connection — resolves (and refreshes) the
+ * minted token via getValidAdminToken, then calls the Admin API. `path` is
+ * version-relative, e.g. "orders.json" or "graphql.json".
  */
-export async function validateAdminToken(shop: string, token: string): Promise<string | null> {
-  try {
-    const res = await adminApiFetch(shop, token, "graphql.json", {
-      method: "POST",
-      body: JSON.stringify({ query: "{ shop { name } }" }),
-    });
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as any;
-    const name = body?.data?.shop?.name;
-    return typeof name === "string" && name.length > 0 ? name : null;
-  } catch {
-    return null;
-  }
+export async function adminApiFetch(
+  conn: ShopifyConn,
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const token = await getValidAdminToken(conn);
+  return rawAdminFetch(conn.shopDomain, token, path, init);
 }
 
 /** Admin API scopes this integration needs the merchant's custom app to grant. */
 export const REQUIRED_SCOPE_HANDLES = ["read_orders", "write_discounts"] as const;
 
 /**
- * Fetch the access scopes granted to this token via
+ * Fetch the access scopes granted to a token via
  * `{ currentAppInstallation { accessScopes { handle } } }`. Returns the handle
  * list, or null if the query failed (so the caller can distinguish "no scopes"
  * from "couldn't check"). Never throws.
  */
 export async function fetchGrantedScopes(shop: string, token: string): Promise<string[] | null> {
   try {
-    const res = await adminApiFetch(shop, token, "graphql.json", {
+    const res = await rawAdminFetch(shop, token, "graphql.json", {
       method: "POST",
       body: JSON.stringify({ query: "{ currentAppInstallation { accessScopes { handle } } }" }),
     });
@@ -153,6 +229,50 @@ export function missingRequiredScopes(granted: string[]): string[] {
     if (req.startsWith("read_") && set.has(`write_${req.slice("read_".length)}`)) return false;
     return true;
   });
+}
+
+/** Typed error codes thrown by validateConnection for the route to map to messages. */
+export class ShopifyConnectError extends Error {
+  code: "PCD_NOT_ENABLED" | "MISSING_SCOPES" | "SCOPES_UNKNOWN";
+  missing: string[];
+  constructor(code: ShopifyConnectError["code"], missing: string[] = []) {
+    super(code);
+    this.name = "ShopifyConnectError";
+    this.code = code;
+    this.missing = missing;
+  }
+}
+
+/**
+ * Validate a brand's custom-app credentials at connect time:
+ *  1. Mint a token via client_credentials (throws Shopify's error on bad creds).
+ *  2. Probe orders.json — a 403 "protected customer data" means PCD isn't enabled.
+ *  3. Require read_orders (or write_orders) AND write_discounts scopes.
+ * Returns the minted token + expiry so the caller can cache it on the connection.
+ */
+export async function validateConnection(
+  shop: string,
+  clientId: string,
+  clientSecret: string,
+): Promise<{ token: string; expiresAt: Date; scope: string }> {
+  const minted = await mintAdminToken(shop, clientId, clientSecret);
+
+  // Protected Customer Data gate: Shopify returns 403 on orders without it.
+  const probe = await rawAdminFetch(
+    shop, minted.accessToken, "orders.json?limit=1&status=any", undefined, PCD_PROBE_API_VERSION,
+  );
+  if (probe.status === 403) {
+    const t = (await probe.text().catch(() => "")).toLowerCase();
+    if (t.includes("protected customer data")) throw new ShopifyConnectError("PCD_NOT_ENABLED");
+    throw new Error(`Shopify orders access denied (403): ${t}`);
+  }
+
+  const granted = await fetchGrantedScopes(shop, minted.accessToken);
+  if (granted === null) throw new ShopifyConnectError("SCOPES_UNKNOWN");
+  const missing = missingRequiredScopes(granted);
+  if (missing.length > 0) throw new ShopifyConnectError("MISSING_SCOPES", missing);
+
+  return { token: minted.accessToken, expiresAt: tokenExpiryFrom(minted.expiresIn), scope: minted.scope };
 }
 
 // ── Discount-code generation on deal activation ───────────────────────────────
@@ -198,12 +318,22 @@ export async function generateDiscountForDeal(dealId: string): Promise<void> {
     if (!Number.isFinite(percent) || percent < 1 || percent > 90) return;
 
     const connRow = await pool.query(
-      `SELECT "shopDomain", "accessTokenEnc" FROM "ShopifyConnection" WHERE "brandId"=$1 AND status='ACTIVE'`,
+      `SELECT "brandId", "shopDomain", "clientId", "clientSecretEnc", "accessTokenEnc", "tokenExpiresAt"
+         FROM "ShopifyConnection" WHERE "brandId"=$1 AND status='ACTIVE'`,
       [brandId],
     );
     if (connRow.rows.length === 0) return; // brand has no connected store — skip
-    const shop = connRow.rows[0].shopDomain as string;
-    const token = decryptToken(connRow.rows[0].accessTokenEnc as string);
+    const cr = connRow.rows[0];
+    if (!cr.clientId || !cr.clientSecretEnc) return; // legacy/incomplete connection — needs reconnect
+    const conn: ShopifyConn = {
+      brandId: cr.brandId,
+      shopDomain: cr.shopDomain,
+      clientId: cr.clientId,
+      clientSecretEnc: cr.clientSecretEnc,
+      accessTokenEnc: cr.accessTokenEnc ?? null,
+      tokenExpiresAt: cr.tokenExpiresAt ? new Date(cr.tokenExpiresAt) : null,
+    };
+    const shop = conn.shopDomain;
 
     // Pick a code not already used by this brand (retry a few times on clash).
     let code = "";
@@ -238,7 +368,7 @@ export async function generateDiscountForDeal(dealId: string): Promise<void> {
     let discountId: string | null = null;
     let failed = false;
     try {
-      const res = await adminApiFetch(shop, token, "graphql.json", {
+      const res = await adminApiFetch(conn, "graphql.json", {
         method: "POST",
         body: JSON.stringify({ query: mutation, variables }),
       });
