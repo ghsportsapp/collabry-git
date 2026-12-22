@@ -9,16 +9,19 @@ BEGIN;
 
 -- One connected Shopify store per brand. The access token is stored ENCRYPTED
 -- (AES-256-GCM via lib/shopifyCrypto.ts) — never plaintext.
+-- Custom-app model: the brand pastes a merchant Admin API token (read_orders +
+-- write_discounts). The token is stored ENCRYPTED (AES-256-GCM) — never plaintext.
 CREATE TABLE IF NOT EXISTS "ShopifyConnection" (
   id               text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
   "brandId"        text        NOT NULL UNIQUE REFERENCES "Brand"(id),
   "shopDomain"     text        NOT NULL UNIQUE,            -- e.g. acme.myshopify.com
   "accessTokenEnc" text         NOT NULL,                  -- iv:authTag:ciphertext (base64url parts)
   scope            text,
-  "discountPercent" numeric(5,2) NOT NULL DEFAULT 10,       -- % off the generated codes grant
+  "discountPercent" numeric(5,2) NOT NULL DEFAULT 10,       -- legacy per-brand default (unused; coupon % is now per-collab)
   status           text        NOT NULL DEFAULT 'ACTIVE',  -- ACTIVE | UNINSTALLED
   "installedAt"    timestamptz NOT NULL DEFAULT NOW(),
-  "updatedAt"      timestamptz NOT NULL DEFAULT NOW()
+  "updatedAt"      timestamptz NOT NULL DEFAULT NOW(),
+  "lastPolledAt"   timestamptz                             -- order-poll cursor (updated_at_min)
 );
 
 -- One discount code per deal, mapping the code a creator shares back to the
@@ -53,16 +56,19 @@ CREATE TABLE IF NOT EXISTS "ShopifyAttributedOrder" (
   UNIQUE ("shopDomain", "orderId")
 );
 
--- Shopify-initiated installs: a merchant who installs from the App listing before
--- linking a Collabry brand. The encrypted offline token is parked here until a
--- logged-in brand claims it, at which point the row is moved into ShopifyConnection.
-CREATE TABLE IF NOT EXISTS "ShopifyPendingInstall" (
-  id               text        PRIMARY KEY DEFAULT gen_random_uuid()::text,
-  "shopDomain"     text        NOT NULL UNIQUE,            -- e.g. acme.myshopify.com
-  "accessTokenEnc" text        NOT NULL,                  -- iv:authTag:ciphertext (base64url parts)
-  scope            text,
-  "installedAt"    timestamptz NOT NULL DEFAULT NOW()
-);
+-- Per-collab coupon percent. NULL = no coupon / untracked collab (video-only).
+-- This is the Shopify coupon % and is DISTINCT from Deal."discountPercent", which
+-- is the deal-pricing discount. Set on creation of the direct deal (snapshotted on
+-- the round-1 DealRequest root), paid campaign, or barter campaign, and copied onto
+-- each Deal so generateDiscountForDeal() can mint the creator's code on activation.
+ALTER TABLE "Deal"           ADD COLUMN IF NOT EXISTS "shopifyDiscountPercent" numeric(5,2);
+ALTER TABLE "DealRequest"    ADD COLUMN IF NOT EXISTS "shopifyDiscountPercent" numeric(5,2);
+ALTER TABLE "Campaign"       ADD COLUMN IF NOT EXISTS "shopifyDiscountPercent" numeric(5,2);
+ALTER TABLE "BarterCampaign" ADD COLUMN IF NOT EXISTS "shopifyDiscountPercent" numeric(5,2);
+
+-- The OAuth/public-app model was abandoned (App Store policy 1.1.14); drop the
+-- Shopify-initiated install staging table if an earlier build created it.
+DROP TABLE IF EXISTS "ShopifyPendingInstall";
 
 CREATE INDEX IF NOT EXISTS "idx_shopifycode_brand_code" ON "ShopifyDiscountCode" ("brandId", code);
 CREATE INDEX IF NOT EXISTS "idx_shopifyorder_creator"   ON "ShopifyAttributedOrder" ("creatorId");

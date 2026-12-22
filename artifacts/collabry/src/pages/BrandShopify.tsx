@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
-import { ShoppingBag, Link2, Unlink, RefreshCw, CheckCircle, AlertTriangle, Copy, Check } from "lucide-react";
+import {
+  ShoppingBag, Link2, Unlink, RefreshCw, CheckCircle, AlertTriangle,
+  Copy, Check, Eye, EyeOff, ChevronDown,
+} from "lucide-react";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 
@@ -9,7 +12,6 @@ interface Status {
   connected: boolean;
   shopDomain: string | null;
   scope: string | null;
-  discountPercent: number;
   installedAt: string | null;
 }
 
@@ -32,15 +34,16 @@ interface Attribution {
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
-// One-off banner reason → message, from the OAuth callback redirect.
-const REASON_MSG: Record<string, string> = {
-  invalid_state: "The connection request expired. Please try again.",
-  bad_shop: "That doesn't look like a valid Shopify store domain.",
-  bad_hmac: "Couldn't verify the response from Shopify. Please try again.",
-  no_code: "Shopify didn't return an authorization code. Please try again.",
-  shop_taken: "That Shopify store is already connected to another Collabry account.",
-  exchange_failed: "Couldn't complete the connection with Shopify. Please try again.",
-};
+const CONNECT_ERROR =
+  "Couldn't connect. Make sure the token is correct and the app has read_orders + write_discounts, then try again.";
+
+const HOW_TO_STEPS = [
+  "In your Shopify admin, go to Settings → Apps and sales channels → Develop apps.",
+  'Create an app and name it "Collabry".',
+  "Open Configuration → Admin API scopes, enable read_orders and write_discounts, then Save.",
+  "Install the app, then reveal and copy the Admin API access token (starts with shpat_…).",
+  "Paste it below along with your store domain.",
+];
 
 export default function BrandShopify() {
   const { brandId, apiFetch, loading: authLoading } = useBrandAuth();
@@ -49,42 +52,19 @@ export default function BrandShopify() {
   const [status, setStatus] = useState<Status | null>(null);
   const [attribution, setAttribution] = useState<Attribution | null>(null);
   const [shopInput, setShopInput] = useState("");
-  const [discountInput, setDiscountInput] = useState("10");
+  const [tokenInput, setTokenInput] = useState("");
+  const [showToken, setShowToken] = useState(false);
+  const [showHowTo, setShowHowTo] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  // A Shopify-initiated install waiting to be linked to this brand (from
-  // ?shopify=pending&shop=… on the OAuth callback redirect).
-  const [claimShop, setClaimShop] = useState<string | null>(null);
-  // Post-connect discount editing.
-  const [pctEdit, setPctEdit] = useState("");
-  const [savingPct, setSavingPct] = useState(false);
-  const [pctMsg, setPctMsg] = useState("");
 
   useEffect(() => { if (!authLoading && !brandId) navigate("/login-brand"); }, [brandId, authLoading, navigate]);
 
-  // Surface the ?shopify=connected|error banner from the OAuth redirect, then
-  // strip the query so a refresh doesn't repeat it.
-  useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const flag = sp.get("shopify");
-    if (flag === "connected") setBanner({ kind: "ok", text: "Shopify store connected." });
-    else if (flag === "error") setBanner({ kind: "err", text: REASON_MSG[sp.get("reason") ?? ""] ?? "Couldn't connect to Shopify." });
-    else if (flag === "pending") {
-      const shop = sp.get("shop");
-      if (shop) { setClaimShop(shop); setBanner({ kind: "ok", text: "Linking your Shopify store…" }); }
-    }
-    if (flag) window.history.replaceState({}, "", window.location.pathname);
-  }, []);
-
   const loadStatus = useCallback(async () => {
     const r = await apiFetch("/api/shopify/status");
-    if (r.ok) {
-      const s: Status = await r.json();
-      setStatus(s);
-      setPctEdit(String(s.discountPercent ?? 10));
-    }
+    if (r.ok) setStatus(await r.json());
   }, [apiFetch]);
 
   const loadAttribution = useCallback(async () => {
@@ -95,38 +75,27 @@ export default function BrandShopify() {
   useEffect(() => { if (brandId) loadStatus(); }, [brandId, loadStatus]);
   useEffect(() => { if (status?.connected) loadAttribution(); }, [status?.connected, loadAttribution]);
 
-  // Claim a Shopify-initiated install (?shopify=pending&shop=…) for this brand.
-  useEffect(() => {
-    if (!claimShop || !brandId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await apiFetch("/api/shopify/claim", { method: "POST", body: JSON.stringify({ shop: claimShop }) });
-        const d = await r.json();
-        if (cancelled) return;
-        if (r.ok) { setBanner({ kind: "ok", text: "Shopify store connected." }); loadStatus(); }
-        else setBanner({ kind: "err", text: d.error ?? "Couldn't link that Shopify store." });
-      } catch {
-        if (!cancelled) setBanner({ kind: "err", text: "Network error linking your Shopify store." });
-      } finally {
-        if (!cancelled) setClaimShop(null);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [claimShop, brandId, apiFetch, loadStatus]);
-
   const handleConnect = async () => {
     setError("");
-    const shop = shopInput.trim();
-    if (!shop) { setError("Enter your Shopify store domain."); return; }
+    const shopDomain = shopInput.trim();
+    const accessToken = tokenInput.trim();
+    if (!shopDomain) { setError("Enter your Shopify store domain."); return; }
+    if (!accessToken) { setError("Paste your Admin API access token."); return; }
     setConnecting(true);
     try {
-      const r = await apiFetch(`/api/shopify/connect?shop=${encodeURIComponent(shop)}&discountPercent=${encodeURIComponent(discountInput)}`);
-      const d = await r.json();
-      if (!r.ok || !d.url) { setError(d.error ?? "Couldn't start the connection."); setConnecting(false); return; }
-      window.location.href = d.url; // top-level redirect to Shopify's consent screen
+      const r = await apiFetch("/api/shopify/connect-token", {
+        method: "POST",
+        body: JSON.stringify({ shopDomain, accessToken }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setError(d.error ?? CONNECT_ERROR); setConnecting(false); return; }
+      setTokenInput("");
+      setShopInput("");
+      setBanner({ kind: "ok", text: "Shopify store connected." });
+      await loadStatus();
     } catch {
       setError("Network error. Please try again.");
+    } finally {
       setConnecting(false);
     }
   };
@@ -135,26 +104,6 @@ export default function BrandShopify() {
     await apiFetch("/api/shopify/disconnect", { method: "POST" });
     setAttribution(null);
     loadStatus();
-  };
-
-  const savePct = async () => {
-    setPctMsg("");
-    setSavingPct(true);
-    try {
-      const r = await apiFetch("/api/shopify/discount-percent", {
-        method: "PATCH",
-        body: JSON.stringify({ discountPercent: Number(pctEdit) }),
-      });
-      const d = await r.json();
-      if (!r.ok) { setPctMsg(d.error ?? "Couldn't save."); return; }
-      setPctMsg("Saved");
-      setStatus((s) => (s ? { ...s, discountPercent: d.discountPercent } : s));
-      setTimeout(() => setPctMsg(""), 2000);
-    } catch {
-      setPctMsg("Network error.");
-    } finally {
-      setSavingPct(false);
-    }
   };
 
   const copyCode = async (code: string) => {
@@ -166,6 +115,9 @@ export default function BrandShopify() {
     border: "1px solid rgba(255,255,255,0.08)",
     borderRadius: 16,
   };
+  const inputStyle: React.CSSProperties = {
+    border: "1px solid rgba(255,255,255,0.22)",
+  };
 
   return (
     <BrandLayout>
@@ -176,7 +128,7 @@ export default function BrandShopify() {
           </div>
           <div>
             <h1 className="text-white font-bold text-xl">Shopify Sales</h1>
-            <p className="text-white/60 text-sm">Track which creators drive sales on your store via unique discount codes.</p>
+            <p className="text-white/60 text-sm">Track which creators drive sales on your store via unique coupon codes.</p>
           </div>
         </div>
 
@@ -196,83 +148,98 @@ export default function BrandShopify() {
           </div>
         )}
 
+        {/* ── Connect form (custom-app token model) ── */}
         {status?.configured && !status.connected && (
           <div className="p-5" style={card}>
-            <h2 className="text-white font-semibold mb-1">Connect your Shopify store</h2>
-            <p className="text-white/60 text-sm mb-4">
-              You'll be sent to Shopify to approve access. We request only what's needed to create discount codes and read orders.
+            <h2 className="text-white font-semibold text-lg mb-1">Connect your Shopify store</h2>
+            <p className="text-white/60 text-sm mb-5">
+              Paste your store's Admin API token so Collabry can create creator coupon codes and track the sales each creator drives.
             </p>
-            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+
+            <label className="block text-white/80 text-sm mb-1.5">Store domain</label>
+            <input
+              value={shopInput}
+              onChange={(e) => { setShopInput(e.target.value); setError(""); }}
+              placeholder="your-store.myshopify.com"
+              className="w-full bg-transparent rounded-lg px-4 py-3 text-white text-sm outline-none placeholder:text-white/40 mb-4"
+              style={inputStyle}
+            />
+
+            <label className="block text-white/80 text-sm mb-1.5">Admin API access token</label>
+            <div className="relative mb-4">
               <input
-                value={shopInput}
-                onChange={(e) => { setShopInput(e.target.value); setError(""); }}
-                placeholder="your-store.myshopify.com"
-                className="flex-1 bg-transparent rounded-lg px-4 py-3 text-white text-sm outline-none placeholder:text-white/40"
-                style={{ border: `1px solid ${error ? "rgba(239,68,68,0.6)" : "rgba(255,255,255,0.22)"}` }}
+                type={showToken ? "text" : "password"}
+                value={tokenInput}
+                onChange={(e) => { setTokenInput(e.target.value); setError(""); }}
+                placeholder="shpat_…"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full bg-transparent rounded-lg px-4 py-3 pr-11 text-white text-sm outline-none placeholder:text-white/40 font-mono"
+                style={inputStyle}
               />
               <button
-                onClick={handleConnect}
-                disabled={connecting}
-                className="flex items-center justify-center gap-2 px-5 py-3 rounded-full text-white text-sm font-semibold disabled:opacity-60"
-                style={{ background: PINK }}
+                type="button"
+                onClick={() => setShowToken((v) => !v)}
+                aria-label={showToken ? "Hide token" : "Show token"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white/80"
               >
-                <Link2 className="w-4 h-4" /> {connecting ? "Connecting…" : "Connect Shopify"}
+                {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <div className="mt-3 flex items-center gap-2">
-              <label className="text-white/70 text-sm">Discount each creator code grants</label>
-              <div className="flex items-center gap-1">
-                <input
-                  type="number" min={0} max={90}
-                  value={discountInput}
-                  onChange={(e) => setDiscountInput(e.target.value)}
-                  className="w-16 bg-transparent rounded-lg px-2 py-1.5 text-white text-sm text-right outline-none"
-                  style={{ border: "1px solid rgba(255,255,255,0.22)" }}
-                />
-                <span className="text-white/70 text-sm">% off</span>
-              </div>
+
+            {/* Collapsible how-to */}
+            <div className="mb-4 rounded-lg overflow-hidden" style={{ border: "1px solid rgba(255,255,255,0.12)" }}>
+              <button
+                type="button"
+                onClick={() => setShowHowTo((v) => !v)}
+                className="w-full flex items-center justify-between px-4 py-2.5 text-white/80 text-sm font-medium"
+                style={{ background: "rgba(255,255,255,0.03)" }}
+              >
+                How to get your token
+                <ChevronDown className={`w-4 h-4 transition-transform ${showHowTo ? "rotate-180" : ""}`} />
+              </button>
+              {showHowTo && (
+                <ol className="px-5 py-3 space-y-2 list-decimal list-outside text-white/65 text-[13px] leading-relaxed ml-2">
+                  {HOW_TO_STEPS.map((s, i) => <li key={i} className="pl-1">{s}</li>)}
+                </ol>
+              )}
             </div>
-            {error && <p className="text-red-400 text-xs mt-2">{error}</p>}
+
+            {error && (
+              <div className="mb-4 p-3 rounded-lg flex items-start gap-2 text-sm"
+                style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.3)", color: "#f87171" }}>
+                <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <button
+              onClick={handleConnect}
+              disabled={connecting}
+              className="flex items-center justify-center gap-2 px-5 py-3 rounded-full text-white text-sm font-semibold disabled:opacity-60 w-full sm:w-auto"
+              style={{ background: PINK }}
+            >
+              {connecting
+                ? <><RefreshCw className="w-4 h-4 animate-spin" /> Connecting…</>
+                : <><Link2 className="w-4 h-4" /> Connect Shopify</>}
+            </button>
           </div>
         )}
 
+        {/* ── Connected view ── */}
         {status?.connected && (
           <>
             <div className="p-5 mb-5 flex items-center justify-between gap-3" style={card}>
               <div className="flex items-center gap-3">
                 <CheckCircle className="w-5 h-5 text-green-400" />
                 <div>
-                  <p className="text-white font-semibold text-sm">Connected</p>
+                  <p className="text-white font-semibold text-sm">Connected ✓</p>
                   <p className="text-white/60 text-xs">{status.shopDomain}</p>
                 </div>
               </div>
               <button onClick={handleDisconnect} className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white/80 text-xs font-semibold" style={{ border: "1px solid rgba(255,255,255,0.18)" }}>
                 <Unlink className="w-3.5 h-3.5" /> Disconnect
               </button>
-            </div>
-
-            <div className="p-5 mb-5 flex flex-wrap items-center gap-3" style={card}>
-              <span className="text-white/80 text-sm">Discount each creator code grants</span>
-              <div className="flex items-center gap-1">
-                <input
-                  type="number" min={0} max={90}
-                  value={pctEdit}
-                  onChange={(e) => setPctEdit(e.target.value)}
-                  className="w-16 bg-transparent rounded-lg px-2 py-1.5 text-white text-sm text-right outline-none"
-                  style={{ border: "1px solid rgba(255,255,255,0.22)" }}
-                />
-                <span className="text-white/70 text-sm">% off</span>
-              </div>
-              <button
-                onClick={savePct}
-                disabled={savingPct || pctEdit === String(status.discountPercent)}
-                className="px-4 py-1.5 rounded-lg text-white text-xs font-semibold disabled:opacity-50"
-                style={{ background: PINK }}
-              >
-                {savingPct ? "Saving…" : "Save"}
-              </button>
-              {pctMsg && <span className="text-xs text-white/60">{pctMsg}</span>}
-              <span className="w-full text-white/40 text-xs">Applies to codes generated for new deals; existing codes are unchanged.</span>
             </div>
 
             {attribution && (
@@ -299,7 +266,7 @@ export default function BrandShopify() {
               </div>
               {!attribution || attribution.rows.length === 0 ? (
                 <p className="text-white/50 text-sm px-5 py-10 text-center">
-                  No discount codes yet. A unique code is generated for each creator when a deal goes live.
+                  No coupon codes yet. A unique code is generated for each creator when a collab with a coupon goes live.
                 </p>
               ) : (
                 <div className="overflow-x-auto">

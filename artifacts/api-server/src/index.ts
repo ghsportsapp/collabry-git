@@ -22,6 +22,7 @@ import { ensureLeadTable } from "./routes/leads";
 import { ensureCreatorInviteLogTable } from "./routes/creatorInvites";
 import { ensureBrandLogoTable } from "./routes/brandLogos";
 import { ensureShopifyTables } from "./routes/shopify";
+import { startShopifyOrderPoll } from "./lib/jobs/shopifyOrderPoll";
 import { isWhatsAppEnabled } from "./lib/aisensy";
 
 // Last-resort safety nets: a stray rejection or thrown error from a background
@@ -362,6 +363,7 @@ async function bootstrap() {
     startDealResultsSendJob();
     startWhiteGloveExpiryReminderJob();
     startPaymentRemindersJob();
+    startShopifyOrderPoll();
     activateAllCreditHoldCampaigns().catch(e => { logger.error({ err: e }, "startup credit-hold sweep failed"); });
   });
 }

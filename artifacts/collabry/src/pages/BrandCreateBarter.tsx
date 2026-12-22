@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, X, Check, Package, Info } from "lucide-react";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import CampaignCreditInfo from "@/components/CampaignCreditInfo";
+import ShopifyCouponField from "@/components/ShopifyCouponField";
 
 interface Slab { id: string; label: string; minFollowers: number; maxFollowers: number | null; }
 interface Category { id: string; name: string; }
@@ -21,7 +22,7 @@ const DEFAULT_BARTER_FORM: FormState = {
   campaignDescription: "", script: "", keyMessage: "", dosAndDonts: "",
   selectedCategories: [], selectedSlabs: [],
   targetGender: "All", targetAge: "14-24", targetLocation: "Pan India",
-  timelineDays: "7", deliveryWindowDays: "7",
+  timelineDays: "7", deliveryWindowDays: "7", shopifyDiscountPercent: "",
 };
 
 function loadBarterDraft(): { form: FormState; step: number } | null {
@@ -54,6 +55,7 @@ interface FormState {
   targetLocation: string;
   timelineDays: string;
   deliveryWindowDays: string;
+  shopifyDiscountPercent: string;
 }
 
 function Field({ label, hint, error, children, dataField }: { label: string; hint?: string; error?: string; children: React.ReactNode; dataField?: string }) {
@@ -341,6 +343,7 @@ export default function BrandCreateBarter() {
           targetLocation: form.targetLocation,
           timelineDays: parseInt(form.timelineDays),
           deliveryWindowDays: parseInt(form.deliveryWindowDays),
+          shopifyDiscountPercent: form.shopifyDiscountPercent.trim() || undefined,
         }),
       });
       const data = await r.json();
@@ -478,6 +481,12 @@ export default function BrandCreateBarter() {
             <Field label={`Product Value in ₹ *${minProductValue > 1 ? ` (min ₹${minProductValue})` : ""}`} hint="Shown to creators for transparency — must be accurate" error={touched.has("productValueInr") ? errors.productValueInr : undefined} dataField="productValueInr">
               <Input value={form.productValueInr} onChange={(v: string) => set("productValueInr", v)} onBlur={() => { touch("productValueInr"); validateField("productValueInr"); }} placeholder="e.g. 1500" type="number" min={Math.max(1, minProductValue)} />
             </Field>
+
+            <ShopifyCouponField
+              apiFetch={apiFetch}
+              value={form.shopifyDiscountPercent}
+              onChange={(v) => set("shopifyDiscountPercent", v)}
+            />
 
             <Field label="Product Photo URL * (min 1, max 5)" error={touched.has("productPhotos") ? errors.productPhotos : undefined} dataField="productPhotos">
               <div className="flex gap-2 mb-2">

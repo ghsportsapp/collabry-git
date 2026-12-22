@@ -963,7 +963,8 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
             dreq."aboutProduct" as "aboutProduct", dreq.brief as "requestBrief",
               dreq."reelScript" as "reelScript", dreq."storyScript" as "storyScript",
               dreq."postContent" as "postContent",
-            sdc.code as "shopifyCode"
+            sdc.code as "shopifyCode",
+            d."shopifyDiscountPercent" as "shopifyDiscountPercent"
      FROM "Deal" d
      JOIN "Brand" b ON b.id=d."brandId"
      LEFT JOIN "Campaign" camp ON camp.id=d."campaignId"
@@ -1000,6 +1001,7 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
       ...serializeDeal(d),
       brand: { id: d.brandId, companyName: d.brandName, logoUrl: d.brandLogo },
       shopifyCode: d.shopifyCode ?? null,
+      shopifyDiscountPercent: d.shopifyDiscountPercent != null ? Number(d.shopifyDiscountPercent) : null,
     })),
     cancelledRequests,
   });
@@ -1341,10 +1343,15 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
   // stacking). Creator payout is unaffected — it is always the full subtotal.
   const rootId = req0.rootRequestId ?? req0.id;
   const fdd = await client.query(
-    `SELECT "firstDealDiscountPercent" AS pct FROM "DealRequest" WHERE id=$1`, [rootId]
+    `SELECT "firstDealDiscountPercent" AS pct, "shopifyDiscountPercent" AS "shopifyPct" FROM "DealRequest" WHERE id=$1`, [rootId]
   );
   const rawFdd = num(fdd.rows[0]?.pct);
   const firstDealDiscountPercent = Math.min(100, Math.max(0, isNaN(rawFdd) ? 0 : rawFdd));
+  // Per-collab Shopify coupon % chosen by the brand when sending the direct deal
+  // (snapshot on the round-1 root). NULL = no coupon / untracked collab. Distinct
+  // from firstDealDiscountPercent (deal pricing) — carried onto the Deal so the
+  // activation hook (generateDiscountForDeal) can create the creator's code.
+  const shopifyDiscountPercent = fdd.rows[0]?.shopifyPct ?? null;
 
   // Brand payment window (admin-editable, days). A direct deal is born
   // PENDING_PAYMENT; set its paymentDeadlineAt so the payment-timeout sweep can
@@ -1363,9 +1370,9 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
        "max_delivery_days_snapshot","delivery_warning_day_snapshot",
        "max_delivery_extensions_snapshot","brand_response_hours_snapshot",
        "awb_correction_limit_snapshot","image_retention_days_snapshot",
-       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent","paymentDeadlineAt")
+       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent","paymentDeadlineAt","shopifyDiscountPercent")
      VALUES (gen_random_uuid(),$1,$2,$3,$4,'PENDING_PAYMENT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'NONE',NOW(),
-             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
      RETURNING id`,
     [req0.id, req0.brandId, req0.creatorId, req0.source,
      req0.reelCount, req0.storyCount, req0.postCount,
@@ -1375,7 +1382,7 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
      snap.maxDeliveryDays, snap.warningDay, snap.maxExtensions,
      snap.brandResponseHours, snap.awbCorrectionLimit, snap.imageRetentionDays,
      JSON.stringify(snap.splits), gstRate, req0.productImageUrl ?? null, firstDealDiscountPercent,
-     payDeadline.toISOString()]
+     payDeadline.toISOString(), shopifyDiscountPercent]
   );
   const dealId = ins.rows[0].id as string;
 

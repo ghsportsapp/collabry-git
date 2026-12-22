@@ -139,6 +139,7 @@ interface DealRow {
   storyScript?: string | null;
   postContent?: string | null;
   shopifyCode?: string | null;
+  shopifyDiscountPercent?: number | null;
   brand: Brand | null;
 }
 interface RequestRow {
@@ -1435,7 +1436,7 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
                   <ChevronRight size={15} color="rgba(255,255,255,0.70)" />
                 </button>
               )}
-              <ShopifyCreatorCode code={d.shopifyCode} />
+              <ShopifyCreatorCode code={d.shopifyCode} brandName={d.brand?.companyName} percent={d.shopifyDiscountPercent} />
               <button
                 onClick={() => setOpenChat(openChat === d.id ? null : d.id)}
                 style={{

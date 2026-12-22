@@ -6,6 +6,7 @@ import { useBrandCredits } from "@/hooks/useBrandCredits";
 import { useProfileUnlockCost } from "@/hooks/useProfileUnlockCost";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import { FirstDealOfferBanner, FirstDealDiscountPopup, type FirstDealDiscountInfo } from "@/components/FirstDealOffer";
+import ShopifyCouponField from "@/components/ShopifyCouponField";
 
 interface FullProfile {
   creator: {
@@ -857,6 +858,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
   const [postScripts, setPostScripts] = useState<string[]>([]);
   const [maxScriptChars, setMaxScriptChars] = useState(2000);
   const [commissionRate, setCommissionRate] = useState(5);
+  const [shopifyDiscountPercent, setShopifyDiscountPercent] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Active White Glove brands may offer ANY price (≥ ₹1), bypassing the creator's
@@ -929,6 +931,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           postContent: postCount > 0 ? postScripts.map((s, i) => postCount > 1 ? `Photo ${i + 1}:\n${s.trim()}` : s.trim()).join("\n\n") : null,
           postedBy,
           source,
+          shopifyDiscountPercent: shopifyDiscountPercent.trim() || undefined,
         }),
       });
       if (r.ok) {
@@ -1169,6 +1172,13 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
             </p>
           </div>
         )}
+
+        {/* Shopify creator coupon (optional) */}
+        <ShopifyCouponField
+          apiFetch={apiFetch}
+          value={shopifyDiscountPercent}
+          onChange={setShopifyDiscountPercent}
+        />
 
         {/* Total */}
         <div className="flex items-center justify-center gap-1.5 mb-1">

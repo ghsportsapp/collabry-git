@@ -10,6 +10,7 @@ import { activateCreditHoldCampaigns } from "../lib/creditHoldActivation";
 import { logger } from "../lib/logger";
 import { fulfillWhiteGlovePurchase, isActiveWhiteGloveMember } from "./whiteGlove";
 import { fulfillAdvertiseFromNotes, ADVERTISE_PURPOSE } from "./advertisePurchase";
+import { parseCouponPercent } from "../lib/shopify";
 
 const router: IRouter = Router();
 
@@ -914,9 +915,14 @@ router.post("/brand/requests", requireBrand, async (req: Request, res: Response)
   const { creatorId, reelCount = 0, storyCount = 0, postCount = 0,
     pricePerReel = 0, pricePerStory = 0, pricePerPost = 0,
     timelineDays, productRequired = false, productName, productDescription, productImageUrl, deliveryWindowDays,
-    brief, aboutProduct, reelScript, storyScript, postContent, postedBy } = req.body;
+    brief, aboutProduct, reelScript, storyScript, postContent, postedBy,
+    shopifyDiscountPercent } = req.body;
 
   if (!creatorId) { res.status(400).json({ error: "creatorId required" }); return; }
+  // Optional per-collab Shopify coupon % (blank = no coupon / untracked collab).
+  const couponParsed = parseCouponPercent(shopifyDiscountPercent);
+  if ("error" in couponParsed) { res.status(400).json({ error: couponParsed.error }); return; }
+  const shopifyPct = couponParsed.percent;
   const POSTED_BY_VALUES = ["CREATOR", "BRAND", "BOTH"];
   if (!postedBy || !POSTED_BY_VALUES.includes(postedBy)) {
     res.status(400).json({ error: "Please select who will post the content (Creator, Brand, or Both)" }); return;
@@ -1031,8 +1037,8 @@ router.post("/brand/requests", requireBrand, async (req: Request, res: Response)
          "timelineDays","productRequired","productDescription","productImageUrl","deliveryWindowDays",brief,
          "aboutProduct","reelScript","storyScript","postContent",
          "reelSlabMin","reelSlabMax","storySlabMin","storySlabMax","postSlabMin","postSlabMax",
-         "roundNumber","totalDealValue","postedBy","firstDealDiscountPercent","expiresAt","createdAt")
-       VALUES (gen_random_uuid(),$1,$2,'SEARCH','PENDING',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,1,$25,$26,$27,NOW() + INTERVAL '${roundHrsSend} hours',NOW())
+         "roundNumber","totalDealValue","postedBy","firstDealDiscountPercent","shopifyDiscountPercent","expiresAt","createdAt")
+       VALUES (gen_random_uuid(),$1,$2,'SEARCH','PENDING',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,1,$25,$26,$27,$28,NOW() + INTERVAL '${roundHrsSend} hours',NOW())
        RETURNING id`,
       [brandId, creatorId, rc, sc, pc, pricePerReel, pricePerStory, pricePerPost,
        parseInt(timelineDays), Boolean(productRequired), productDescription ?? null, imgUrl,
@@ -1042,7 +1048,7 @@ router.post("/brand/requests", requireBrand, async (req: Request, res: Response)
        // Record the CURRENT range this request was validated against (so counter-offers
        // in this chain bound to the up-to-date range, not the stale unlock snapshot).
        price.reelPriceMin, price.reelPriceMax, price.storyPriceMin, price.storyPriceMax, price.postPriceMin, price.postPriceMax,
-       total, postedBy, firstDealPct]
+       total, postedBy, firstDealPct, shopifyPct]
     );
     insertedId = insertedTx.rows[0].id as string;
     await client.query("COMMIT");
