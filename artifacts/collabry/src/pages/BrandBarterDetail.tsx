@@ -492,9 +492,13 @@ export default function BrandBarterDetail() {
         {showTabs && (
           <>
             {/* Tab bar — pinned just below the fixed site header while the list
-                scrolls. Solid page background + z-index so scrolling cards can't
-                show through. */}
-            <div className="sticky z-30 pt-1 pb-4 mb-1" style={{ top: 56, background: BG }}>
+                scrolls. `top-[57px]` is the main-header height; the shared PWA
+                safe-area rule in index.css bumps this offset down by the notch
+                inset on standalone mobile so the bar never sits over the navbar.
+                Solid page background + z-index so scrolling cards can't show
+                through. pt-2 is an ~8px black gap below the header (padding, not
+                margin, so nothing peeks through it). */}
+            <div className="sticky top-[57px] z-30 pt-2 pb-4 mb-1" style={{ background: BG }}>
               <div className="flex gap-1 p-1 rounded-xl" style={{ background: "rgba(255,255,255,0.06)" }}>
                 {TABS.map((t, i) => {
                   const n = tabCounts[i];
