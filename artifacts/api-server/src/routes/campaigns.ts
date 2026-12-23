@@ -828,6 +828,17 @@ router.post("/brand/campaigns/:id/applications/:appId/shortlist", requireBrand, 
   res.json({ ok: true });
 });
 
+// Un-shortlist: move a SHORTLISTED applicant back to PENDING (returns them to the
+// Applicants tab). No credit/money effects — a prior unlock stays as-is.
+router.post("/brand/campaigns/:id/applications/:appId/unshortlist", requireBrand, async (req: Request, res: Response): Promise<void> => {
+  const brandId = (req as any).brandId as string;
+  const camp = await pool.query(`SELECT id FROM "Campaign" WHERE id=$1 AND "brandId"=$2`, [req.params["id"], brandId]);
+  if (!camp.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
+  const app = await pool.query(`UPDATE "CampaignApplication" SET status='PENDING',"shortlistedAt"=NULL WHERE id=$1 AND "campaignId"=$2 AND status='SHORTLISTED' RETURNING "creatorId"`, [req.params["appId"], req.params["id"]]);
+  if (!app.rows[0]) { res.status(404).json({ error: "Application not found or not shortlisted" }); return; }
+  res.json({ ok: true });
+});
+
 router.post("/brand/campaigns/:id/applications/:appId/select", requireBrand, async (req: Request, res: Response): Promise<void> => {
   const brandId = (req as any).brandId as string;
   const { id: campaignId, appId } = req.params as Record<string, string>;
@@ -1223,6 +1234,17 @@ router.post("/brand/barter/:id/applications/:appId/shortlist", requireBrand, asy
   if (!barter.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
   const app = await pool.query(`UPDATE "BarterApplication" SET status='SHORTLISTED',"shortlistedAt"=NOW() WHERE id=$1 AND "barterId"=$2 AND status='PENDING' RETURNING id`, [req.params["appId"], req.params["id"]]);
   if (!app.rows[0]) { res.status(404).json({ error: "Application not found" }); return; }
+  res.json({ ok: true });
+});
+
+// Un-shortlist: move a SHORTLISTED applicant back to PENDING (returns them to the
+// Applicants tab). No credit/money effects — a prior unlock stays as-is.
+router.post("/brand/barter/:id/applications/:appId/unshortlist", requireBrand, async (req: Request, res: Response): Promise<void> => {
+  const brandId = (req as any).brandId as string;
+  const barter = await pool.query(`SELECT id FROM "BarterCampaign" WHERE id=$1 AND "brandId"=$2`, [req.params["id"], brandId]);
+  if (!barter.rows[0]) { res.status(404).json({ error: "Not found" }); return; }
+  const app = await pool.query(`UPDATE "BarterApplication" SET status='PENDING',"shortlistedAt"=NULL WHERE id=$1 AND "barterId"=$2 AND status='SHORTLISTED' RETURNING id`, [req.params["appId"], req.params["id"]]);
+  if (!app.rows[0]) { res.status(404).json({ error: "Application not found or not shortlisted" }); return; }
   res.json({ ok: true });
 });
 

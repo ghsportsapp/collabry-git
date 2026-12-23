@@ -148,13 +148,14 @@ function CreatorTagsRow({ app }: { app: any }) {
 
 // ── Applicant cards ──────────────────────────────────────────────────────────
 
-function AnonymousCard({ app, onShortlist, username }: { app: any; onShortlist: (id: string) => Promise<boolean>; username?: string | null }) {
+function AnonymousCard({ app, onShortlist, username, onUsernameClick }: { app: any; onShortlist: (id: string) => Promise<boolean>; username?: string | null; onUsernameClick?: () => void }) {
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
   return (
     <ApplicantCard
       app={app}
       username={username}
+      onUsernameClick={onUsernameClick}
       footer={
         <button
           onClick={async () => { setLoading(true); const ok = await onShortlist(app.id); setLoading(false); if (ok) setDone(true); }}
@@ -168,12 +169,14 @@ function AnonymousCard({ app, onShortlist, username }: { app: any; onShortlist: 
   );
 }
 
-function ShortlistedCard({ app, onRequestUnlock, onSelectClick, onViewProfile, username }: {
+function ShortlistedCard({ app, onRequestUnlock, onSelectClick, onViewProfile, onRemoveShortlist, username, onUsernameClick }: {
   app: any;
   onRequestUnlock: (app: any) => void;
   onSelectClick: (app: any) => void;
   onViewProfile: (creatorId: string, appId: string) => void;
+  onRemoveShortlist: (app: any) => void;
   username?: string | null;
+  onUsernameClick?: () => void;
 }) {
   const isLocked = !app.isUnlocked;
 
@@ -184,29 +187,37 @@ function ShortlistedCard({ app, onRequestUnlock, onSelectClick, onViewProfile, u
     <ApplicantCard
       app={app}
       username={username}
+      onUsernameClick={onUsernameClick}
       footer={
-        <div className="flex gap-2">
-          {isLocked ? (
-            <button onClick={() => onRequestUnlock(app)}
-              className="flex-1 py-2.5 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2"
-              style={{ background: PINK, fontFamily: POPPINS }}>
-              <Sparkles className="w-3.5 h-3.5" />
-              Unlock Full Profile – 1 Credit
-            </button>
-          ) : (
-            <>
-              <button onClick={() => onViewProfile(app.creatorId, app.id)}
-                className="flex-1 py-2.5 rounded-xl text-sm font-semibold"
-                style={{ background: "transparent", border: `1px solid ${PINK}`, color: PINK, fontFamily: POPPINS }}>
-                Profile Unlocked — View Full Profile
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            {isLocked ? (
+              <button onClick={() => onRequestUnlock(app)}
+                className="flex-1 py-2.5 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2"
+                style={{ background: PINK, fontFamily: POPPINS }}>
+                <Sparkles className="w-3.5 h-3.5" />
+                Unlock Full Profile – 1 Credit
               </button>
-              <button onClick={() => onSelectClick(app)}
-                className="px-4 py-2.5 rounded-xl text-white text-sm font-semibold flex-shrink-0"
-                style={{ background: "#10B981", fontFamily: POPPINS }}>
-                Select
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button onClick={() => onViewProfile(app.creatorId, app.id)}
+                  className="flex-1 py-2.5 rounded-xl text-sm font-semibold"
+                  style={{ background: "transparent", border: `1px solid ${PINK}`, color: PINK, fontFamily: POPPINS }}>
+                  Profile Unlocked — View Full Profile
+                </button>
+                <button onClick={() => onSelectClick(app)}
+                  className="px-4 py-2.5 rounded-xl text-white text-sm font-semibold flex-shrink-0"
+                  style={{ background: "#10B981", fontFamily: POPPINS }}>
+                  Select
+                </button>
+              </>
+            )}
+          </div>
+          <button onClick={() => onRemoveShortlist(app)}
+            className="w-full py-2 rounded-xl text-xs font-semibold transition-colors"
+            style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.65)", fontFamily: POPPINS }}>
+            Remove from shortlisted
+          </button>
         </div>
       }
     />
@@ -226,11 +237,12 @@ const DEAL_STATUS_META: Record<string, { label: string; color: string; bg: strin
 // ── Selected creator card ─────────────────────────────────────────────────────
 
 function SelectedCreatorCard({
-  app, campaignType, onViewProfile, onPay,
+  app, campaignType, onViewProfile, onPay, onUsernameClick,
 }: {
   app: any; campaignType?: string;
   onViewProfile: (creatorId: string) => void;
   onPay: (app: any) => void;
+  onUsernameClick?: () => void;
 }) {
   const { serverNow } = useServerTime();
   const isPendingConfirm = app.status === "SELECTED" && !app.dealId;
@@ -304,7 +316,15 @@ function SelectedCreatorCard({
                 </span>
               )}
             </div>
-            <p className="text-white/70 text-xs mb-2" style={{ fontFamily: POPPINS }}>@{app.instagramHandle}</p>
+            {onUsernameClick ? (
+              <button type="button" onClick={onUsernameClick}
+                className="text-white/70 text-xs mb-2 hover:text-white hover:underline transition-colors text-left"
+                style={{ fontFamily: POPPINS, background: "none", border: "none", padding: 0, cursor: "pointer", display: "block" }}>
+                @{app.instagramHandle}
+              </button>
+            ) : (
+              <p className="text-white/70 text-xs mb-2" style={{ fontFamily: POPPINS }}>@{app.instagramHandle}</p>
+            )}
 
             {/* Stats chips */}
             <div className="flex flex-wrap gap-1.5">
@@ -660,7 +680,7 @@ export default function BrandCampaignDetail() {
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
-    filters, setFilters, setPage, reload: loadApps, openProfile,
+    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp,
   } = useCampaignApplicants({ kind: "paid", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
@@ -711,10 +731,31 @@ export default function BrandCampaignDetail() {
     setMsg({ text, type }); setTimeout(() => setMsg({ text: "", type: "success" }), 3500);
   };
 
+  /* Shortlisting stays on the Applicants tab — the card marks itself
+     "Shortlisted ✓" in place. No tab jump and no list refetch, so the brand's
+     filters, page and scroll position are preserved. The Shortlisted tab opens
+     only when the brand clicks it, and reloads fresh then. loadCampaign() only
+     refreshes the campaign stats; it does not touch the applicant list. */
   const handleShortlist = async (appId: string): Promise<boolean> => {
     const r = await apiFetch(`/api/brand/campaigns/${id}/applications/${appId}/shortlist`, { method: "POST" });
-    if (r.ok) { loadCampaign(); setTimeout(() => setTab(1), 800); return true; }
+    if (r.ok) { loadCampaign(); return true; }
     const d = await r.json(); flash(d.error ?? "Failed to shortlist", "error"); return false;
+  };
+
+  /* Un-shortlist from the Shortlisted tab → creator returns to Applicants. The
+     card is removed in place (no refetch) so the position is kept; no credit or
+     money effects. */
+  const handleUnshortlist = async (appId: string) => {
+    const r = await apiFetch(`/api/brand/campaigns/${id}/applications/${appId}/unshortlist`, { method: "POST" });
+    if (r.ok) { removeApp(appId); loadCampaign(); flash("Removed from shortlist"); }
+    else { const d = await r.json().catch(() => ({})); flash(d.error ?? "Failed to remove", "error"); }
+  };
+
+  /* White Glove perk: open the creator's Instagram in a new tab so the campaign
+     page stays put. Strips a leading @. */
+  const openInstagram = (handle?: string | null) => {
+    const clean = (handle ?? "").replace(/^@+/, "").trim();
+    if (clean) window.open(`https://instagram.com/${clean}`, "_blank", "noopener,noreferrer");
   };
 
   const handleUnlock = async () => {
@@ -1104,6 +1145,7 @@ export default function BrandCampaignDetail() {
                       campaignType={campaign?.type}
                       onViewProfile={creatorId => openProfile(`/home-brand/unlocked/creator/${creatorId}`, { campaignId: id, appId: app.id, appStatus: app.status, slotsFull: (campaign.slotsFilled ?? 0) >= (campaign.slotCount ?? Infinity) })}
                       onPay={setPayingDeal}
+                      onUsernameClick={isWhiteGlove && app.instagramHandle ? () => openInstagram(app.instagramHandle) : undefined}
                     />
                   ))}
                   <PaginationBar page={page} totalPages={totalPages} loading={appsLoading} onChange={setPage} />
@@ -1121,15 +1163,17 @@ export default function BrandCampaignDetail() {
                     </p>
                   </div>
                 ) : tab === 0 ? (
-                  apps.map((app: any) => <AnonymousCard key={app.id} app={app} onShortlist={handleShortlist} username={isWhiteGlove ? app.instagramHandle : undefined} />)
+                  apps.map((app: any) => <AnonymousCard key={app.id} app={app} onShortlist={handleShortlist} username={isWhiteGlove ? app.instagramHandle : undefined} onUsernameClick={isWhiteGlove && app.instagramHandle ? () => openInstagram(app.instagramHandle) : undefined} />)
                 ) : (
                   apps.map((app: any) => (
                     <ShortlistedCard
                       key={app.id}
                       app={app}
                       username={isWhiteGlove ? app.instagramHandle : undefined}
+                      onUsernameClick={isWhiteGlove && app.instagramHandle ? () => openInstagram(app.instagramHandle) : undefined}
                       onRequestUnlock={a => { setUnlockPendingApp(a); setUnlockError(null); }}
                       onSelectClick={setConfirmApp}
+                      onRemoveShortlist={a => handleUnshortlist(a.id)}
                       onViewProfile={(creatorId, appId) => openProfile(`/home-brand/unlocked/creator/${creatorId}`, { campaignId: id, appId, appStatus: app.status, slotsFull: (campaign.slotsFilled ?? 0) >= (campaign.slotCount ?? Infinity) })}
                     />
                   ))

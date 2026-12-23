@@ -46,17 +46,34 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
   const [filters, setFiltersRaw] = useState<CreatorFilters>(restoring ? cached!.filters : EMPTY_CREATOR_FILTERS);
   const [page, setPage] = useState(restoring ? cached!.page : 1);
 
-  /* Switching tabs is a different scope: drop whatever the previous tab held
-     rather than carrying its page number across. */
+  /* A real page change scrolls back to the first applicant; seeded here so
+     neither mount nor a restored page counts as a change. Declared early so the
+     tab-switch effect below can suppress that jump when it restores a page. */
+  const prevPage = useRef(page);
+
+  /* Switching tabs is a different scope. Remember each tab's filters/page/scroll
+     in memory so returning to a tab restores where the brand was instead of
+     snapping back to page 1 / the top. A profile round-trip still restores via
+     the sessionStorage cache (readCampaignCache); that takes precedence. */
+  const tabSnapshots = useRef<Map<string, { filters: CreatorFilters; page: number; scrollY: number }>>(new Map());
+  const pendingScroll = useRef<number | null>(null);
   const lastScope = useRef(scope);
   useEffect(() => {
     if (lastScope.current === scope) return;
+    // Park the tab we're leaving — its filters/page are still in state here.
+    tabSnapshots.current.set(lastScope.current, { filters, page, scrollY: window.scrollY });
     lastScope.current = scope;
     setApps(null); // a different tab is a different list — show the skeleton
     const next = readCampaignCache(scope);
     setCached(next);
-    setFiltersRaw(next?.returning ? next.filters : EMPTY_CREATOR_FILTERS);
-    setPage(next?.returning ? next.page : 1);
+    const snap = next?.returning
+      ? { filters: next.filters, page: next.page, scrollY: next.scrollY }
+      : tabSnapshots.current.get(scope) ?? null;
+    setFiltersRaw(snap ? snap.filters : EMPTY_CREATOR_FILTERS);
+    setPage(snap ? snap.page : 1);
+    prevPage.current = snap ? snap.page : 1; // don't let the page-change effect jump to top
+    pendingScroll.current = snap ? snap.scrollY : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
 
   /** A filter change re-selects the whole set, so restart at the first page. */
@@ -183,12 +200,30 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
 
   /* A real page change starts at the first applicant. Seeded with the initial
      page so neither mount nor a restored page counts as a change. */
-  const prevPage = useRef(page);
   useEffect(() => {
     if (prevPage.current === page) return;
     prevPage.current = page;
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }, [page]);
 
-  return { apps, total, page, totalPages, loading, filters, setFilters, setPage, reload, openProfile };
+  /* Reapply a per-tab saved scroll offset once the restored list has painted.
+     Set only when returning to a tab (or arriving fresh → 0); null on ordinary
+     filter/page changes, so those keep their own scroll handling. */
+  useEffect(() => {
+    if (loading || pendingScroll.current == null) return;
+    const target = pendingScroll.current;
+    pendingScroll.current = null;
+    requestAnimationFrame(() => window.scrollTo({ top: target, behavior: "instant" as ScrollBehavior }));
+  }, [loading]);
+
+  /* In-place list mutation after a shortlist / un-shortlist, so the action
+     doesn't trigger a full refetch that would wipe filters, page and scroll.
+     The creator leaves the current tab's list; the counterpart tab reloads with
+     fresh data when the brand next opens it. */
+  const removeApp = useCallback((appId: string) => {
+    setApps(prev => (prev ? prev.filter(a => a.id !== appId) : prev));
+    setTotal(t => Math.max(0, t - 1));
+  }, []);
+
+  return { apps, total, page, totalPages, loading, filters, setFilters, setPage, reload, openProfile, removeApp };
 }

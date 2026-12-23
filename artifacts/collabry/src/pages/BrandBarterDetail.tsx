@@ -156,7 +156,7 @@ export default function BrandBarterDetail() {
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
-    filters, setFilters, setPage, reload: loadApps, openProfile,
+    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp,
   } = useCampaignApplicants({ kind: "barter", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
@@ -207,10 +207,29 @@ export default function BrandBarterDetail() {
 
   const fmtDate = (d: string) => d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 
+  /* Shortlisting stays on the Applicants tab. The creator is removed from the
+     applicants list in place (no refetch), so the brand's filters, page and
+     scroll position are preserved. The Shortlisted tab opens only when the
+     brand clicks it, and reloads fresh then. */
   const handleShortlist = async (appId: string) => {
     const r = await apiFetch(`/api/brand/barter/${id}/applications/${appId}/shortlist`, { method: "POST" });
-    if (r.ok) { flash("Creator shortlisted!"); loadApps(); setTimeout(() => setTab(1), 800); }
+    if (r.ok) { flash("Creator shortlisted!"); removeApp(appId); load(); }
     else { const d = await r.json(); flash(d.error ?? "Failed", "error"); }
+  };
+
+  /* Un-shortlist from the Shortlisted tab → creator returns to Applicants. Card
+     removed in place (no refetch); no credit or money effects. */
+  const handleUnshortlist = async (appId: string) => {
+    const r = await apiFetch(`/api/brand/barter/${id}/applications/${appId}/unshortlist`, { method: "POST" });
+    if (r.ok) { removeApp(appId); load(); flash("Removed from shortlist"); }
+    else { const d = await r.json().catch(() => ({})); flash(d.error ?? "Failed to remove", "error"); }
+  };
+
+  /* White Glove perk: open the creator's Instagram in a new tab so the campaign
+     page stays put. Strips a leading @. */
+  const openInstagram = (handle?: string | null) => {
+    const clean = (handle ?? "").replace(/^@+/, "").trim();
+    if (clean) window.open(`https://instagram.com/${clean}`, "_blank", "noopener,noreferrer");
   };
 
   const handleUnlock = async (appId: string) => {
@@ -559,7 +578,15 @@ export default function BrandBarterDetail() {
                                 </span>
                               )}
                             </div>
-                            <p className="text-white/70 text-xs mb-2" style={{ fontFamily: POPPINS }}>@{app.instagramHandle}</p>
+                            {isWhiteGlove && app.instagramHandle ? (
+                              <button type="button" onClick={() => openInstagram(app.instagramHandle)}
+                                className="text-white/70 text-xs mb-2 hover:text-white hover:underline transition-colors text-left"
+                                style={{ fontFamily: POPPINS, background: "none", border: "none", padding: 0, cursor: "pointer", display: "block" }}>
+                                @{app.instagramHandle}
+                              </button>
+                            ) : (
+                              <p className="text-white/70 text-xs mb-2" style={{ fontFamily: POPPINS }}>@{app.instagramHandle}</p>
+                            )}
                             <div className="flex flex-wrap gap-1.5">
                               <span className="flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold"
                                 style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.90)", fontFamily: POPPINS }}>
@@ -644,6 +671,7 @@ export default function BrandBarterDetail() {
                         key={app.id}
                         app={app}
                         username={isWhiteGlove ? app.instagramHandle : undefined}
+                        onUsernameClick={isWhiteGlove && app.instagramHandle ? () => openInstagram(app.instagramHandle) : undefined}
                         footer={
                           <button onClick={() => handleShortlist(app.id)}
                             className="w-full py-2.5 rounded-xl text-white font-semibold text-xs" style={{ background: PINK, fontFamily: POPPINS }}>
@@ -663,29 +691,37 @@ export default function BrandBarterDetail() {
                           key={app.id}
                           app={app}
                           username={isWhiteGlove ? app.instagramHandle : undefined}
+                          onUsernameClick={isWhiteGlove && app.instagramHandle ? () => openInstagram(app.instagramHandle) : undefined}
                           footer={
-                            <div className="flex gap-2">
-                              {isLocked ? (
-                                <button onClick={() => handleUnlock(app.id)}
-                                  className="flex-1 py-2.5 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2"
-                                  style={{ background: PINK, fontFamily: POPPINS }}>
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  Unlock Full Profile – 1 Credit
-                                </button>
-                              ) : (
-                                <>
-                                  <button onClick={() => openProfile(`/home-brand/unlocked/creator/${app.creatorId}`, { campaignId: id, appId: app.id, campaignType: "barter", appStatus: app.status, slotsFull: (barter.slotsFilled ?? 0) >= (barter.slotCount ?? Infinity) })}
-                                    className="flex-1 py-2.5 rounded-xl text-sm font-semibold"
-                                    style={{ background: "transparent", border: `1px solid ${PINK}`, color: PINK, fontFamily: POPPINS }}>
-                                    Profile Unlocked — View Full Profile
+                            <div className="flex flex-col gap-2">
+                              <div className="flex gap-2">
+                                {isLocked ? (
+                                  <button onClick={() => handleUnlock(app.id)}
+                                    className="flex-1 py-2.5 rounded-xl text-white font-semibold text-sm flex items-center justify-center gap-2"
+                                    style={{ background: PINK, fontFamily: POPPINS }}>
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    Unlock Full Profile – 1 Credit
                                   </button>
-                                  <button onClick={() => setConfirmApp(app)}
-                                    className="px-4 py-2.5 rounded-xl text-white text-sm font-semibold flex-shrink-0"
-                                    style={{ background: "#10B981", fontFamily: POPPINS }}>
-                                    Select
-                                  </button>
-                                </>
-                              )}
+                                ) : (
+                                  <>
+                                    <button onClick={() => openProfile(`/home-brand/unlocked/creator/${app.creatorId}`, { campaignId: id, appId: app.id, campaignType: "barter", appStatus: app.status, slotsFull: (barter.slotsFilled ?? 0) >= (barter.slotCount ?? Infinity) })}
+                                      className="flex-1 py-2.5 rounded-xl text-sm font-semibold"
+                                      style={{ background: "transparent", border: `1px solid ${PINK}`, color: PINK, fontFamily: POPPINS }}>
+                                      Profile Unlocked — View Full Profile
+                                    </button>
+                                    <button onClick={() => setConfirmApp(app)}
+                                      className="px-4 py-2.5 rounded-xl text-white text-sm font-semibold flex-shrink-0"
+                                      style={{ background: "#10B981", fontFamily: POPPINS }}>
+                                      Select
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                              <button onClick={() => handleUnshortlist(app.id)}
+                                className="w-full py-2 rounded-xl text-xs font-semibold transition-colors"
+                                style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.65)", fontFamily: POPPINS }}>
+                                Remove from shortlisted
+                              </button>
                             </div>
                           }
                         />
