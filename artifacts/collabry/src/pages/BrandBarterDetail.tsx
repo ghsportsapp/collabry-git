@@ -7,7 +7,7 @@ import {
   Eye, Hourglass, BadgeCheck,
 } from "lucide-react";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
-import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
+import { BrandLayout, POPPINS, PINK, BG } from "@/components/BrandLayout";
 import ApplicantCard from "@/components/ApplicantCard";
 import CreatorFilterBar, { type FilterOptions } from "@/components/CreatorFilterBar";
 import { useCampaignApplicants } from "@/hooks/useCampaignApplicants";
@@ -156,7 +156,7 @@ export default function BrandBarterDetail() {
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
-    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp,
+    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp, tabCounts, reloadCounts,
   } = useCampaignApplicants({ kind: "barter", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
@@ -213,7 +213,7 @@ export default function BrandBarterDetail() {
      brand clicks it, and reloads fresh then. */
   const handleShortlist = async (appId: string) => {
     const r = await apiFetch(`/api/brand/barter/${id}/applications/${appId}/shortlist`, { method: "POST" });
-    if (r.ok) { flash("Creator shortlisted!"); removeApp(appId); load(); }
+    if (r.ok) { flash("Creator shortlisted!"); removeApp(appId); load(); reloadCounts(); }
     else { const d = await r.json(); flash(d.error ?? "Failed", "error"); }
   };
 
@@ -221,7 +221,7 @@ export default function BrandBarterDetail() {
      removed in place (no refetch); no credit or money effects. */
   const handleUnshortlist = async (appId: string) => {
     const r = await apiFetch(`/api/brand/barter/${id}/applications/${appId}/unshortlist`, { method: "POST" });
-    if (r.ok) { removeApp(appId); load(); flash("Removed from shortlist"); }
+    if (r.ok) { removeApp(appId); load(); reloadCounts(); flash("Removed from shortlist"); }
     else { const d = await r.json().catch(() => ({})); flash(d.error ?? "Failed to remove", "error"); }
   };
 
@@ -249,7 +249,7 @@ export default function BrandBarterDetail() {
     const r = await apiFetch(`/api/brand/barter/${id}/applications/${appId}/select`, { method: "POST" });
     if (r.ok) {
       setSelectCeleb(true);
-      setConfirmApp(null); loadApps(); load();
+      setConfirmApp(null); loadApps(); load(); reloadCounts();
     } else { const d = await r.json(); flash(d.error ?? "Failed", "error"); }
   };
 
@@ -491,15 +491,22 @@ export default function BrandBarterDetail() {
         {/* Applications section */}
         {showTabs && (
           <>
-            {/* Tab bar */}
-            <div className="flex gap-1 p-1 rounded-xl mb-5" style={{ background: "rgba(255,255,255,0.06)" }}>
-              {TABS.map((t, i) => (
-                <button key={t} onClick={() => setTab(i)}
-                  className="flex-1 py-2 rounded-lg text-xs font-semibold transition-all"
-                  style={{ background: tab === i ? PINK : "transparent", color: tab === i ? "#fff" : "rgba(255,255,255,0.7)", fontFamily: POPPINS }}>
-                  {t}
-                </button>
-              ))}
+            {/* Tab bar — pinned just below the fixed site header while the list
+                scrolls. Solid page background + z-index so scrolling cards can't
+                show through. */}
+            <div className="sticky z-30 pt-1 pb-4 mb-1" style={{ top: 56, background: BG }}>
+              <div className="flex gap-1 p-1 rounded-xl" style={{ background: "rgba(255,255,255,0.06)" }}>
+                {TABS.map((t, i) => {
+                  const n = tabCounts[i];
+                  return (
+                    <button key={t} onClick={() => setTab(i)}
+                      className="flex-1 py-2 px-1 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all"
+                      style={{ background: tab === i ? PINK : "transparent", color: tab === i ? "#fff" : "rgba(255,255,255,0.7)", fontFamily: POPPINS }}>
+                      {t}{typeof n === "number" ? ` (${n})` : ""}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* White Glove only: username search, above the filter row, on the

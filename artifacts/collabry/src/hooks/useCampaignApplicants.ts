@@ -133,6 +133,43 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
      `loading` drives any affordance. Only a scope change clears it (below). */
   useEffect(() => { reload(); }, [reload]);
 
+  /* ── Per-tab counts (for the tab labels) ──
+     Each bucket's full total comes from the same paged endpoint with limit 1 —
+     only `total` is read — so no new backend is needed. Unfiltered on purpose:
+     the label should show the whole bucket, not the filtered subset. */
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const reloadCounts = useCallback(async () => {
+    if (!enabled) return;
+    const pairs = await Promise.all(statuses.map(async (st) => {
+      try {
+        const r = await apiFetch(`/api/${apiRole}/${base}/${campaignId}/applications?status=${encodeURIComponent(st)}&page=1&limit=1`);
+        if (!r.ok) return [st, undefined] as const;
+        const d = await r.json();
+        const n = Array.isArray(d) ? d.length : (typeof d.total === "number" ? d.total : undefined);
+        return [st, n] as const;
+      } catch { return [st, undefined] as const; }
+    }));
+    setCounts(prev => {
+      const next = { ...prev };
+      for (const [st, n] of pairs) if (typeof n === "number") next[st] = n;
+      return next;
+    });
+  }, [enabled, apiFetch, apiRole, base, campaignId, statuses]);
+
+  useEffect(() => { reloadCounts(); }, [reloadCounts]);
+
+  /* Keep the active tab's count exact from its live page total — so it updates
+     instantly after a shortlist / un-shortlist removes a card in place, or when
+     a fresh page loads, without waiting for a counts refetch. */
+  useEffect(() => {
+    if (apps === null) return;
+    const st = statuses[tab];
+    if (!st) return;
+    setCounts(prev => (prev[st] === total ? prev : { ...prev, [st]: total }));
+  }, [apps, total, tab, statuses]);
+
+  const tabCounts = statuses.map(st => counts[st]);
+
   /* ── Persistence ── */
 
   const latest = useRef({ filters, page, scope });
@@ -225,5 +262,5 @@ export function useCampaignApplicants({ kind, campaignId, tab, apiFetch, enabled
     setTotal(t => Math.max(0, t - 1));
   }, []);
 
-  return { apps, total, page, totalPages, loading, filters, setFilters, setPage, reload, openProfile, removeApp };
+  return { apps, total, page, totalPages, loading, filters, setFilters, setPage, reload, openProfile, removeApp, tabCounts, reloadCounts };
 }

@@ -10,7 +10,7 @@ import {
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { useBrandCredits } from "@/hooks/useBrandCredits";
-import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
+import { BrandLayout, POPPINS, PINK, BG } from "@/components/BrandLayout";
 import ApplicantCard from "@/components/ApplicantCard";
 import CreatorFilterBar, { type FilterOptions } from "@/components/CreatorFilterBar";
 import { useCampaignApplicants } from "@/hooks/useCampaignApplicants";
@@ -680,7 +680,7 @@ export default function BrandCampaignDetail() {
      rendered page; Selected is never filtered. */
   const {
     apps, total, page, totalPages, loading: appsLoading,
-    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp,
+    filters, setFilters, setPage, reload: loadApps, openProfile, removeApp, tabCounts, reloadCounts,
   } = useCampaignApplicants({ kind: "paid", campaignId: id, tab, apiFetch, enabled: !!brandId, search: isWhiteGlove ? debouncedSearch : "" });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState<{ text: string; type: "success" | "error" }>({ text: "", type: "success" });
@@ -738,7 +738,7 @@ export default function BrandCampaignDetail() {
      refreshes the campaign stats; it does not touch the applicant list. */
   const handleShortlist = async (appId: string): Promise<boolean> => {
     const r = await apiFetch(`/api/brand/campaigns/${id}/applications/${appId}/shortlist`, { method: "POST" });
-    if (r.ok) { loadCampaign(); return true; }
+    if (r.ok) { loadCampaign(); reloadCounts(); return true; }
     const d = await r.json(); flash(d.error ?? "Failed to shortlist", "error"); return false;
   };
 
@@ -747,7 +747,7 @@ export default function BrandCampaignDetail() {
      money effects. */
   const handleUnshortlist = async (appId: string) => {
     const r = await apiFetch(`/api/brand/campaigns/${id}/applications/${appId}/unshortlist`, { method: "POST" });
-    if (r.ok) { removeApp(appId); loadCampaign(); flash("Removed from shortlist"); }
+    if (r.ok) { removeApp(appId); loadCampaign(); reloadCounts(); flash("Removed from shortlist"); }
     else { const d = await r.json().catch(() => ({})); flash(d.error ?? "Failed to remove", "error"); }
   };
 
@@ -781,7 +781,7 @@ export default function BrandCampaignDetail() {
     if (r.ok) {
       setConfirmApp(null);
       setSelectCeleb(true);
-      loadApps(); loadCampaign();
+      loadApps(); loadCampaign(); reloadCounts();
     } else {
       const d = await r.json(); flash(d.error ?? "Failed to select", "error");
     }
@@ -1080,20 +1080,27 @@ export default function BrandCampaignDetail() {
         {/* Applications section */}
         {showTabs && (
           <>
-            {/* Tabs */}
-            <div className="grid grid-cols-3 gap-1.5 mb-5">
-              {TABS.map((t, i) => (
-                <button key={t} onClick={() => setTab(i)}
-                  className="py-2.5 rounded-xl text-xs font-semibold text-center transition-all"
-                  style={{
-                    background: tab === i ? PINK : "rgba(255,255,255,0.06)",
-                    color: tab === i ? "#fff" : "rgba(255,255,255,0.7)",
-                    border: `1px solid ${tab === i ? PINK : "rgba(255,255,255,0.08)"}`,
-                    fontFamily: POPPINS,
-                  }}>
-                  {t}
-                </button>
-              ))}
+            {/* Tabs — pinned just below the fixed site header while the list
+                scrolls. Solid page background + z-index so scrolling cards can't
+                show through. */}
+            <div className="sticky z-30 pt-1 pb-4 mb-1" style={{ top: 56, background: BG }}>
+              <div className="grid grid-cols-3 gap-1.5">
+                {TABS.map((t, i) => {
+                  const n = tabCounts[i];
+                  return (
+                    <button key={t} onClick={() => setTab(i)}
+                      className="py-2.5 px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-all"
+                      style={{
+                        background: tab === i ? PINK : "rgba(255,255,255,0.06)",
+                        color: tab === i ? "#fff" : "rgba(255,255,255,0.7)",
+                        border: `1px solid ${tab === i ? PINK : "rgba(255,255,255,0.08)"}`,
+                        fontFamily: POPPINS,
+                      }}>
+                      {t}{typeof n === "number" ? ` (${n})` : ""}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* White Glove only: username search, above the filter row, on the
