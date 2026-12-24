@@ -7,6 +7,7 @@ import { useProfileUnlockCost } from "@/hooks/useProfileUnlockCost";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import { FirstDealOfferBanner, FirstDealDiscountPopup, type FirstDealDiscountInfo } from "@/components/FirstDealOffer";
 import ShopifyCouponField from "@/components/ShopifyCouponField";
+import AmazonUrlField from "@/components/AmazonUrlField";
 
 interface FullProfile {
   creator: {
@@ -859,6 +860,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
   const [maxScriptChars, setMaxScriptChars] = useState(2000);
   const [commissionRate, setCommissionRate] = useState(5);
   const [shopifyDiscountPercent, setShopifyDiscountPercent] = useState("");
+  const [amazonUrl, setAmazonUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Active White Glove brands may offer ANY price (≥ ₹1), bypassing the creator's
@@ -932,6 +934,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           postedBy,
           source,
           shopifyDiscountPercent: shopifyDiscountPercent.trim() || undefined,
+          amazonUrl: amazonUrl.trim() || undefined,
         }),
       });
       if (r.ok) {
@@ -1178,6 +1181,12 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           apiFetch={apiFetch}
           value={shopifyDiscountPercent}
           onChange={setShopifyDiscountPercent}
+        />
+
+        {/* Amazon traffic link (optional) */}
+        <AmazonUrlField
+          value={amazonUrl}
+          onChange={setAmazonUrl}
         />
 
         {/* Total */}

@@ -47,6 +47,7 @@ import { createNotification } from "../lib/notifications";
 import { payoutAfterCommission } from "../lib/creatorPayout";
 import { logger } from "../lib/logger";
 import { generateDiscountForDeal, parseCouponPercent } from "../lib/shopify";
+import { generateAmazonLinkForDeal, parseAmazonUrl } from "../lib/amazon";
 
 const router: IRouter = Router();
 
@@ -130,6 +131,9 @@ async function dealLiveNotify(d: any, brandId: string, dealId: string): Promise<
   // Shopify discount code for this campaign deal — fire-and-forget (never awaited,
   // never throws), so a Shopify issue can't affect the live deal.
   void generateDiscountForDeal(dealId);
+  // Amazon short link for this deal (if the campaign set an amazonUrl) — same
+  // fire-and-forget contract.
+  void generateAmazonLinkForDeal(dealId);
 }
 
 async function notify(userId: string, userType: string, title: string, body: string, type = "INFO") {
@@ -219,13 +223,17 @@ router.post("/brand/campaigns/create", requireBrand, async (req: Request, res: R
     followerSlabs, targetGender, targetAge, targetLocation,
     pricePerCreator, slotCount, timelineDays,
     productRequired, productName, productDescription, productPhotos,
-    deliveryWindowDays, productDeliveryDays, shopifyDiscountPercent } = req.body;
+    deliveryWindowDays, productDeliveryDays, shopifyDiscountPercent, amazonUrl } = req.body;
 
   if (!name?.trim()) { res.status(400).json({ error: "Campaign name required" }); return; }
   // Optional per-collab Shopify coupon % (blank = no coupon / untracked collab).
   const campCoupon = parseCouponPercent(shopifyDiscountPercent);
   if ("error" in campCoupon) { res.status(400).json({ error: campCoupon.error }); return; }
   const campShopifyPct = campCoupon.percent;
+  // Optional per-collab Amazon destination URL (blank = no link / untracked).
+  const campAmazon = parseAmazonUrl(amazonUrl);
+  if ("error" in campAmazon) { res.status(400).json({ error: campAmazon.error }); return; }
+  const campAmazonUrl = campAmazon.url;
   if (type !== "REEL") { res.status(400).json({ error: "Invalid content type" }); return; }
   if (!pricePerCreator || parseFloat(pricePerCreator) < 1) { res.status(400).json({ error: "Price per creator required" }); return; }
   if (!slotCount || parseInt(slotCount) < 1) { res.status(400).json({ error: "At least 1 slot required" }); return; }
@@ -277,9 +285,9 @@ router.post("/brand/campaigns/create", requireBrand, async (req: Request, res: R
     `INSERT INTO "Campaign" (id,"brandId",name,type,brief,"reelScript","keyMessage","dosAndDonts",
      "pricePerCreator","slotCount","slotsFilled","timelineDays","productRequired","productName","productDescription","productPhotos","deliveryWindowDays","productDeliveryDays",
      status,"totalEscrow","commissionRateAtCreation","creditsCharged","followerSlabs",
-     "targetGender","targetAge","targetLocation","shopifyDiscountPercent","createdAt")
+     "targetGender","targetAge","targetLocation","shopifyDiscountPercent","amazonUrl","createdAt")
      VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,$16,
-             'PENDING_APPROVAL',$17,$18,0,$19::jsonb,$20,$21,$22,$23,NOW())
+             'PENDING_APPROVAL',$17,$18,0,$19::jsonb,$20,$21,$22,$23,$24,NOW())
      RETURNING id`,
     [brandId, name.trim(), type, brief.trim(), script?.trim() ?? null, keyMessage?.trim() ?? null, dosAndDonts?.trim() ?? null,
      price, slots, tlDays, !!productRequired,
@@ -288,7 +296,7 @@ router.post("/brand/campaigns/create", requireBrand, async (req: Request, res: R
      expiryDays,
      productRequired && productDeliveryDays ? parseInt(productDeliveryDays) : null,
      price * slots, commissionRate, JSON.stringify(followerSlabs),
-     targetGender, targetAge ?? null, targetLocation ?? null, campShopifyPct]
+     targetGender, targetAge ?? null, targetLocation ?? null, campShopifyPct, campAmazonUrl]
   )).rows[0].id as string;
 
   for (const cat of categories) {
@@ -927,16 +935,16 @@ router.post("/creator/campaigns/:id/applications/:appId/confirm", requireCreator
       `INSERT INTO "Deal" (id,"campaignId","brandId","creatorId",source,status,
         "reelCount","storyCount","postCount","agreedPricePerReel","agreedPricePerStory","agreedPricePerPost",
         "totalAgreedValue","commissionRate","commissionRateLocked","creatorPayout","timelineDays",
-        "productRequired","deliveryWindowDays","escrowStatus","paymentDeadlineAt","createdAt","gstRateLocked","shopifyDiscountPercent")
+        "productRequired","deliveryWindowDays","escrowStatus","paymentDeadlineAt","createdAt","gstRateLocked","shopifyDiscountPercent","amazonUrl")
        VALUES (gen_random_uuid()::text,$1,$2,$3,'CAMPAIGN','PENDING_PAYMENT',
-        $4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,'NONE',$16,NOW(),$17,$18)
+        $4,$5,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,'NONE',$16,NOW(),$17,$18,$19)
        RETURNING id`,
       [a.campaignId, a.brandId, creatorId,
        type === "REEL" ? 1 : 0, type === "STORY" ? 1 : 0, type === "POST" ? 1 : 0,
        type === "REEL" ? price : 0, type === "STORY" ? price : 0, type === "POST" ? price : 0,
        price, commRate, price * (1 - commRate / 100), a.timelineDays,
        !!a.productRequired, a.deliveryWindowDays ?? null,
-       payDeadline.toISOString(), gstRate, a.shopifyDiscountPercent ?? null]
+       payDeadline.toISOString(), gstRate, a.shopifyDiscountPercent ?? null, a.amazonUrl ?? null]
     );
     const dealId = deal.rows[0].id as string;
 
@@ -1033,7 +1041,7 @@ router.post("/brand/barter/create", requireBrand, async (req: Request, res: Resp
   const { name, contentType, categories, productName, productDescription, productValueInr,
     productPhotos, contentRequirements, script, keyMessage, dosAndDonts, followerSlabs,
     targetGender, targetAge, targetLocation,
-    slotCount, timelineDays, durationDays, deliveryWindowDays, shopifyDiscountPercent } = req.body;
+    slotCount, timelineDays, durationDays, deliveryWindowDays, shopifyDiscountPercent, amazonUrl } = req.body;
 
   if (!name?.trim()) { res.status(400).json({ error: "Campaign name required" }); return; }
   if (contentType !== "REEL") { res.status(400).json({ error: "Invalid content type" }); return; }
@@ -1041,6 +1049,10 @@ router.post("/brand/barter/create", requireBrand, async (req: Request, res: Resp
   const barterCoupon = parseCouponPercent(shopifyDiscountPercent);
   if ("error" in barterCoupon) { res.status(400).json({ error: barterCoupon.error }); return; }
   const barterShopifyPct = barterCoupon.percent;
+  // Optional per-collab Amazon destination URL (blank = no link / untracked).
+  const barterAmazon = parseAmazonUrl(amazonUrl);
+  if ("error" in barterAmazon) { res.status(400).json({ error: barterAmazon.error }); return; }
+  const barterAmazonUrl = barterAmazon.url;
   if (!categories?.length) { res.status(400).json({ error: "At least one category required" }); return; }
   if (!productName?.trim()) { res.status(400).json({ error: "Product name required" }); return; }
   if (!productDescription?.trim()) { res.status(400).json({ error: "Product description required" }); return; }
@@ -1086,14 +1098,14 @@ router.post("/brand/barter/create", requireBrand, async (req: Request, res: Resp
     `INSERT INTO "BarterCampaign" (id,"brandId",name,"contentType","productName","productDescription",
      "productValueInr","productPhotos","contentRequirements","script","keyMessage","dosAndDonts",
      "slotCount","slotsFilled","timelineDays","durationDays","deliveryWindowDays",
-     status,"creditsCharged","followerSlabs","targetGender","targetAge","targetLocation","shopifyDiscountPercent","createdAt")
-     VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'PENDING_APPROVAL',0,$16::jsonb,$17,$18,$19,$20,NOW())
+     status,"creditsCharged","followerSlabs","targetGender","targetAge","targetLocation","shopifyDiscountPercent","amazonUrl","createdAt")
+     VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'PENDING_APPROVAL',0,$16::jsonb,$17,$18,$19,$20,$21,NOW())
      RETURNING id`,
     [brandId, name.trim(), contentType, productName.trim(), productDescription.trim(),
      parseFloat(productValueInr), productPhotos, contentRequirements.trim(),
      script?.trim() ?? null, keyMessage?.trim() ?? null, dosAndDonts?.trim() ?? null,
      parseInt(slotCount), parseInt(timelineDays), dur, deliveryWindowDays ? parseInt(deliveryWindowDays) : null,
-     JSON.stringify(followerSlabs), targetGender, targetAge, targetLocation, barterShopifyPct]
+     JSON.stringify(followerSlabs), targetGender, targetAge, targetLocation, barterShopifyPct, barterAmazonUrl]
   )).rows[0].id as string;
 
   for (const cat of categories) {
@@ -1339,13 +1351,13 @@ router.post("/creator/barter/:id/applications/:appId/confirm", requireCreator, a
       `INSERT INTO "Deal" (id,"barterId","brandId","creatorId",source,status,
         "reelCount","storyCount","postCount","agreedPricePerReel","agreedPricePerStory","agreedPricePerPost",
         "totalAgreedValue","commissionRate","timelineDays","productRequired","deliveryWindowDays","escrowStatus","createdAt","gstRateLocked",
-        "timelineStartAt","deadlineAt","shopifyDiscountPercent")
+        "timelineStartAt","deadlineAt","shopifyDiscountPercent","amazonUrl")
        VALUES (gen_random_uuid()::text,$1,$2,$3,'BARTER','IN_ESCROW',$4,$5,$6,0,0,0,0,0,$7,true,$8,'NONE',NOW(),$9,
-        NULL,NULL,$10)
+        NULL,NULL,$10,$11)
        RETURNING id`,
       [a.barterId, a.brandId, creatorId,
        cType === "REEL" ? 1 : 0, cType === "STORY" ? 1 : 0, cType === "POST" ? 1 : 0,
-       timelineDays, a.deliveryWindowDays ?? null, barterGstRate, a.shopifyDiscountPercent ?? null]
+       timelineDays, a.deliveryWindowDays ?? null, barterGstRate, a.shopifyDiscountPercent ?? null, a.amazonUrl ?? null]
     );
     const dealId = deal.rows[0].id as string;
     const deliverableType = cType === "STORY" ? "STORY" : cType === "POST" ? "POST" : "REEL";
@@ -1360,6 +1372,9 @@ router.post("/creator/barter/:id/applications/:appId/confirm", requireCreator, a
     // Shopify discount code for this barter deal — fire-and-forget (post-commit,
     // never awaited, never throws), so a Shopify issue can't affect the live deal.
     void generateDiscountForDeal(dealId);
+    // Amazon short link for this deal (if the campaign set an amazonUrl) — same
+    // fire-and-forget contract.
+    void generateAmazonLinkForDeal(dealId);
     await createNotification({
       userId: a.brandId as string, userType: "BRAND", type: "BARTER_CREATOR_CONFIRMED",
       title: "Creator Confirmed!",

@@ -5,6 +5,7 @@ import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import CampaignCreditInfo from "@/components/CampaignCreditInfo";
 import ShopifyCouponField from "@/components/ShopifyCouponField";
+import AmazonUrlField from "@/components/AmazonUrlField";
 
 interface Slab { id: string; label: string; minFollowers: number; maxFollowers: number | null; }
 interface Category { id: string; name: string; }
@@ -22,7 +23,7 @@ const DEFAULT_BARTER_FORM: FormState = {
   campaignDescription: "", script: "", keyMessage: "", dosAndDonts: "",
   selectedCategories: [], selectedSlabs: [],
   targetGender: "All", targetAge: "14-24", targetLocation: "Pan India",
-  timelineDays: "7", deliveryWindowDays: "7", shopifyDiscountPercent: "",
+  timelineDays: "7", deliveryWindowDays: "7", shopifyDiscountPercent: "", amazonUrl: "",
 };
 
 function loadBarterDraft(): { form: FormState; step: number } | null {
@@ -56,6 +57,7 @@ interface FormState {
   timelineDays: string;
   deliveryWindowDays: string;
   shopifyDiscountPercent: string;
+  amazonUrl: string;
 }
 
 function Field({ label, hint, error, children, dataField }: { label: string; hint?: string; error?: string; children: React.ReactNode; dataField?: string }) {
@@ -344,6 +346,7 @@ export default function BrandCreateBarter() {
           timelineDays: parseInt(form.timelineDays),
           deliveryWindowDays: parseInt(form.deliveryWindowDays),
           shopifyDiscountPercent: form.shopifyDiscountPercent.trim() || undefined,
+          amazonUrl: form.amazonUrl.trim() || undefined,
         }),
       });
       const data = await r.json();
@@ -486,6 +489,11 @@ export default function BrandCreateBarter() {
               apiFetch={apiFetch}
               value={form.shopifyDiscountPercent}
               onChange={(v) => set("shopifyDiscountPercent", v)}
+            />
+
+            <AmazonUrlField
+              value={form.amazonUrl}
+              onChange={(v) => set("amazonUrl", v)}
             />
 
             <Field label="Product Photo URL * (min 1, max 5)" error={touched.has("productPhotos") ? errors.productPhotos : undefined} dataField="productPhotos">

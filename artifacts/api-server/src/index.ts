@@ -22,6 +22,7 @@ import { ensureLeadTable } from "./routes/leads";
 import { ensureCreatorInviteLogTable } from "./routes/creatorInvites";
 import { ensureBrandLogoTable } from "./routes/brandLogos";
 import { ensureShopifyTables } from "./routes/shopify";
+import { ensureAmazonTables } from "./routes/amazon";
 import { startShopifyOrderPoll } from "./lib/jobs/shopifyOrderPoll";
 import { isWhatsAppEnabled } from "./lib/aisensy";
 
@@ -328,6 +329,13 @@ async function bootstrap() {
     logger.info("ensureShopifyTables complete");
   } catch (e) {
     logger.error({ err: e }, "ensureShopifyTables failed — continuing");
+  }
+
+  try {
+    await ensureAmazonTables();
+    logger.info("ensureAmazonTables complete");
+  } catch (e) {
+    logger.error({ err: e }, "ensureAmazonTables failed — continuing");
   }
 
   try {

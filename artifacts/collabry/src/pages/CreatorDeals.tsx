@@ -5,6 +5,7 @@ import { Zap, Clock, CheckCircle, XCircle, MessageCircle, AlertCircle, ChevronDo
 import { useCreatorAuth } from "@/contexts/CreatorAuthContext";
 import DealChat from "@/components/DealChat";
 import ShopifyCreatorCode from "@/components/ShopifyCreatorCode";
+import AmazonCreatorLink from "@/components/AmazonCreatorLink";
 import DealScriptModal, { hasDealScript } from "@/components/DealScriptModal";
 import DealDeliverablesPanel from "@/components/DealDeliverablesPanel";
 import DealProgressBar from "@/components/DealProgressBar";
@@ -140,6 +141,8 @@ interface DealRow {
   postContent?: string | null;
   shopifyCode?: string | null;
   shopifyDiscountPercent?: number | null;
+  amazonLinkCode?: string | null;
+  amazonLinkUrl?: string | null;
   brand: Brand | null;
 }
 interface RequestRow {
@@ -1437,6 +1440,7 @@ function LiveTab({ deals, apiFetch, onRefresh, chatDealId }: {
                 </button>
               )}
               <ShopifyCreatorCode code={d.shopifyCode} brandName={d.brand?.companyName} percent={d.shopifyDiscountPercent} />
+              <AmazonCreatorLink linkUrl={d.amazonLinkUrl} brandName={d.brand?.companyName} />
               <button
                 onClick={() => setOpenChat(openChat === d.id ? null : d.id)}
                 style={{
