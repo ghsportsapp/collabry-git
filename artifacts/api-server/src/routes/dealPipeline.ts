@@ -1440,9 +1440,11 @@ router.post("/admin/deals/:id/simulate-payout", async (req: Request, res: Respon
 // parties — by reusing the exact activation helpers. Only the Razorpay
 // order-create/verify wrapper is skipped. Payouts stay manual; no auto-refund.
 //
-//   • DIRECT   → activateDirectDeal (WG_ paymentReferenceId) + directDealLiveNotify
-//   • CAMPAIGN → activateDealEscrow (WG_ paymentReferenceId) + dealLiveNotify
-//   • BARTER   → rejected (born IN_ESCROW, never PENDING_PAYMENT)
+//   • CAMPAIGN           → activateDealEscrow (WG_ paymentReferenceId) + dealLiveNotify
+//   • SEARCH / any other → activateDirectDeal (WG_ paymentReferenceId) + directDealLiveNotify
+//     non-barter source    (single-creator deals; SEARCH is the real stored source for
+//                           brand-searches-creator — "DIRECT" is only a display fallback)
+//   • BARTER             → rejected (born IN_ESCROW, never PENDING_PAYMENT)
 //
 // Idempotent: a deal already IN_ESCROW returns 200 no-op. RBAC: adminGuard gates
 // /admin/deals under the deal-management section (same as simulate-payout).
@@ -1478,14 +1480,10 @@ router.post("/admin/deals/:id/force-escrow", async (req: Request, res: Response)
       res.json({ ok: true, status: "IN_ESCROW", dealId: id, orderId: deal.orderId, duplicate: true });
       return;
     }
+    // Barter is born IN_ESCROW and never PENDING_PAYMENT — the only rejected source.
     if (deal.source === "BARTER") {
       await client.query("ROLLBACK");
       res.status(400).json({ error: "Barter deals are born in escrow — force-escrow does not apply" });
-      return;
-    }
-    if (deal.source !== "DIRECT" && deal.source !== "CAMPAIGN") {
-      await client.query("ROLLBACK");
-      res.status(400).json({ error: `Unsupported deal source: ${deal.source}` });
       return;
     }
     if (deal.status !== "PENDING_PAYMENT") {
@@ -1497,15 +1495,20 @@ router.post("/admin/deals/:id/force-escrow", async (req: Request, res: Response)
     const brandId = deal.brandId as string;
     let a: { dealOrderId: string; totalPayable: number; gstAmount: number; creatorPayout: number };
 
-    if (deal.source === "DIRECT") {
-      a = await activateDirectDeal(client, deal, brandId, wgRef);
-      await client.query("COMMIT");
-      await directDealLiveNotify(id!, deal, brandId, a);
-    } else {
-      // CAMPAIGN
+    // Route by source, mirroring the normal payment paths:
+    //   • CAMPAIGN         → activateDealEscrow  (campaign deal: CampaignSlot, no Payment row)
+    //   • SEARCH / NULL /  → activateDirectDeal  (single-creator "brand pays one
+    //     any other              creator" deal: Payment row with WG_ ref). SEARCH is
+    //     non-barter            the real stored source for brand-searches-creator
+    //                           deals; "DIRECT" is only a display fallback.
+    if (deal.source === "CAMPAIGN") {
       a = await activateDealEscrow(client, deal, wgRef);
       await client.query("COMMIT");
       await dealLiveNotify(deal, brandId, id!);
+    } else {
+      a = await activateDirectDeal(client, deal, brandId, wgRef);
+      await client.query("COMMIT");
+      await directDealLiveNotify(id!, deal, brandId, a);
     }
 
     logger.info(
