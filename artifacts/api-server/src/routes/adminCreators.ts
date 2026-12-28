@@ -4,6 +4,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { pool } from "@workspace/db";
 import { getSupportEmail } from "../lib/supportEmail";
 import { requireAdminSecret } from "../middleware/requireAdminSecret";
+import { findCreatorRejectionReason } from "../lib/creatorRejectionReasons";
 import { csvCell, priceRange } from "../lib/csv";
 import { issueResetToken, RESET_TOKEN_TTL_HOURS } from "../lib/passwordReset";
 
@@ -385,7 +386,7 @@ router.post("/admin/creators/:id/approve", async (req: Request, res: Response): 
   res.json({ ok: true });
 });
 
-// Reject — accepts reasonId (from RejectionReason table) OR freeform reason text
+// Reject — accepts reasonId (from the creator-profile reasons store) OR freeform reason text
 router.post("/admin/creators/:id/reject", async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as any).adminId as string;
   const { id } = req.params as Record<string, string>;
@@ -442,10 +443,10 @@ router.post("/admin/creators/:id/reject", async (req: Request, res: Response): P
   let solution = "";
 
   if (reasonId) {
-    const rr = await pool.query(`SELECT reason, solution FROM "RejectionReason" WHERE id=$1 AND "isActive"=true`, [reasonId]);
-    if (rr.rows.length === 0) { res.status(400).json({ error: "Invalid rejection reason" }); return; }
-    reason = rr.rows[0].reason;
-    solution = rr.rows[0].solution;
+    const rr = await findCreatorRejectionReason(reasonId);
+    if (!rr) { res.status(400).json({ error: "Invalid rejection reason" }); return; }
+    reason = rr.reason;
+    solution = rr.solution;
   } else if (freeReason?.trim()) {
     reason = freeReason.trim();
     solution = "";

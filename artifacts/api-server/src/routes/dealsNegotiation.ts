@@ -289,7 +289,11 @@ router.post("/creator/requests/:id/reject", requireCreator, async (req: Request,
     if (req0.roundNumber === 1) {
       // First round — admin-defined reason required
       if (!reasonId) { await client.query("ROLLBACK"); res.status(400).json({ error: "reasonId required for first-round rejection" }); return; }
-      const reason = await client.query(`SELECT reason FROM "RejectionReason" WHERE id=$1`, [reasonId]);
+      // Same filter as GET /creator/rejection-reasons: active and offered to creators.
+      const reason = await client.query(
+        `SELECT reason FROM "RejectionReason" WHERE id=$1 AND "isActive"=true AND "forRole" IN ('CREATOR','BOTH')`,
+        [reasonId]
+      );
       if (reason.rows.length === 0) { await client.query("ROLLBACK"); res.status(400).json({ error: "Invalid rejection reason" }); return; }
       reasonText = customNote ? `${reason.rows[0].reason} — ${String(customNote).slice(0, 500)}` : reason.rows[0].reason;
     } else {

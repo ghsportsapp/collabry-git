@@ -72,7 +72,7 @@ export const SECTION_ROUTE_GROUPS: Record<AdminSectionKey, string[]> = {
   "creator-onboarding": [
     "/admin/creators",
     "/admin/fun-questions",
-    "/admin/rejection-reasons",
+    "/admin/creator-rejection-reasons",
     "/admin/creator-reports",
     "/admin/creator-signup-config",
     "/admin/creator-signup-fields",
@@ -94,6 +94,7 @@ export const SECTION_ROUTE_GROUPS: Record<AdminSectionKey, string[]> = {
     "/admin/deal-stage-events",
     "/admin/deal-reports",
     "/admin/revision-reasons",
+    "/admin/rejection-reasons",
     "/admin/info-messages",
   ],
   "deals-sent": ["/admin/deals-sent"],

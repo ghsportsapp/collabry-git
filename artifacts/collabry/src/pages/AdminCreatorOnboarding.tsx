@@ -44,6 +44,10 @@ const INFO_STEPS = [
 
 type MainTab = "applications" | "signup-config" | "info-cards" | "users-list" | "reasons-solutions" | "fun-questions" | "messages" | "footer" | "audience-config" | "kyc-management" | "reported";
 
+// Sent when there are no saved reasons and the admin leaves the text blank.
+// No trailing full stop: the message templates add one.
+const DEFAULT_REJECTION_REASON = "Your profile does not meet our current requirements";
+
 export default function AdminCreatorOnboarding() {
   const { adminFetch } = useAdminAuth();
   const [, navigate] = useLocation();
@@ -164,6 +168,7 @@ export default function AdminCreatorOnboarding() {
 
   // ── Rejection reasons state ──
   const [rejectionReasons, setRejectionReasons] = useState<any[]>([]);
+  const [rrStatus, setRrStatus] = useState<"loading" | "ready" | "error">("loading");
   const [selectedReasonId, setSelectedReasonId] = useState("");
   const [rrModal, setRrModal] = useState<"add" | "edit" | null>(null);
   const [rrEditing, setRrEditing] = useState<any | null>(null);
@@ -174,8 +179,13 @@ export default function AdminCreatorOnboarding() {
   const [rrDeleteConfirm, setRrDeleteConfirm] = useState<string | null>(null);
 
   const loadRejectionReasons = useCallback(async () => {
-    const r = await adminFetch("/api/admin/rejection-reasons");
-    if (r.ok) setRejectionReasons(await r.json());
+    setRrStatus("loading");
+    try {
+      const r = await adminFetch("/api/admin/creator-rejection-reasons");
+      if (!r.ok) { setRrStatus("error"); return; }
+      setRejectionReasons(await r.json());
+      setRrStatus("ready");
+    } catch { setRrStatus("error"); }
   }, [adminFetch]);
 
   useEffect(() => { if (mainTab === "reasons-solutions") loadRejectionReasons(); }, [loadRejectionReasons, mainTab]);
@@ -450,8 +460,16 @@ export default function AdminCreatorOnboarding() {
         if (isProfileChange) {
           path = "reject"; body = { reason: reason.trim() || undefined };
         } else {
-          if (!selectedReasonId) { showToast("Select a rejection reason", false); setSubmitting(false); return; }
-          path = "reject"; body = { reasonId: selectedReasonId };
+          path = "reject";
+          if (rejectionReasons.length > 0) {
+            if (!selectedReasonId) { showToast("Select a rejection reason", false); setSubmitting(false); return; }
+            body = { reasonId: selectedReasonId };
+          } else if (rrStatus === "loading") {
+            showToast("Reasons are still loading", false); setSubmitting(false); return;
+          } else {
+            // No saved reasons to pick from: send the typed reason, or a general one.
+            body = { reason: reason.trim() || DEFAULT_REJECTION_REASON };
+          }
         }
       } else if (modal === "suspend") {
         if (!reason.trim()) { showToast("Suspension reason required", false); setSubmitting(false); return; }
@@ -923,7 +941,16 @@ export default function AdminCreatorOnboarding() {
               <div className="space-y-2.5 mb-4">
                 <p className="text-white/70 text-sm">Select rejection reason:</p>
                 {rejectionReasons.length === 0 ? (
-                  <p className="text-white/70 text-xs italic">Loading reasons...</p>
+                  rrStatus === "loading" ? (
+                    <p className="text-white/70 text-xs italic">Loading reasons...</p>
+                  ) : (
+                    <div>
+                      <p className="text-white/70 text-xs mb-2">
+                        {rrStatus === "error" ? "Couldn't load the saved reasons." : "No saved reasons. You can add some in the Reasons & Solutions tab."} You can still reject: type a reason below, or leave it blank to send the general one.
+                      </p>
+                      <textarea className={inputClass + " resize-none"} rows={3} value={reason} onChange={e => setReason(e.target.value)} placeholder={DEFAULT_REJECTION_REASON} />
+                    </div>
+                  )
                 ) : rejectionReasons.map(rr => (
                   <label key={rr.id} className="flex items-start gap-2 cursor-pointer" onClick={() => setSelectedReasonId(rr.id)}>
                     <div className="w-4 h-4 rounded-full border flex-shrink-0 mt-0.5 flex items-center justify-center" style={{ borderColor: selectedReasonId === rr.id ? "#E14F69" : "rgba(255,255,255,0.20)" }}>
@@ -1725,7 +1752,7 @@ export default function AdminCreatorOnboarding() {
               <button disabled={rrSaving || !rrReason.trim() || !rrSolution.trim()} onClick={async () => {
                 setRrSaving(true);
                 try {
-                  const url = rrModal === "edit" ? `/api/admin/rejection-reasons/${rrEditing.id}` : "/api/admin/rejection-reasons";
+                  const url = rrModal === "edit" ? `/api/admin/creator-rejection-reasons/${rrEditing.id}` : "/api/admin/creator-rejection-reasons";
                   const method = rrModal === "edit" ? "PATCH" : "POST";
                   const r = await adminFetch(url, { method, body: JSON.stringify({ reason: rrReason.trim(), solution: rrSolution.trim() }) });
                   if (r.ok) { showToast(rrModal === "add" ? "Reason added" : "Reason updated"); setRrModal(null); loadRejectionReasons(); }
@@ -1837,7 +1864,7 @@ export default function AdminCreatorOnboarding() {
               <button disabled={rrDeleting === rrDeleteConfirm} onClick={async () => {
                 setRrDeleting(rrDeleteConfirm);
                 try {
-                  const r = await adminFetch(`/api/admin/rejection-reasons/${rrDeleteConfirm}`, { method: "DELETE" });
+                  const r = await adminFetch(`/api/admin/creator-rejection-reasons/${rrDeleteConfirm}`, { method: "DELETE" });
                   if (r.ok) { showToast("Reason deleted"); setRrDeleteConfirm(null); loadRejectionReasons(); }
                   else showToast("Failed to delete", false);
                 } finally { setRrDeleting(null); }
