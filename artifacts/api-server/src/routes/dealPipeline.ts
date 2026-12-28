@@ -10,6 +10,11 @@ import {
   markLatestSubmissionOutcome,
   listSubmissionsForDeal,
 } from "../lib/dealSubmissions";
+import { logger } from "../lib/logger";
+// Reused activation helpers so an admin force-escrow produces byte-for-byte the
+// same side-effects as a normally-paid deal going live.
+import { activateDirectDeal, directDealLiveNotify } from "./dealsNegotiation";
+import { activateDealEscrow, dealLiveNotify } from "./campaigns";
 
 const router: IRouter = Router();
 
@@ -1422,6 +1427,103 @@ router.post("/admin/deals/:id/simulate-payout", async (req: Request, res: Respon
     isCelebration: true, relatedEntityId: id!,
   });
   res.json({ ok: true, payoutStatus: "RELEASED", payoutReferenceId: ref, paidAmount: finalPayout });
+});
+
+// =====================================================
+// ADMIN: FORCE ESCROW (no Razorpay charge)
+// =====================================================
+// Moves a PENDING_PAYMENT deal straight into IN_ESCROW WITHOUT charging Razorpay,
+// for prepaid White-Glove brands (brand paid a lump sum out-of-band; each deal is
+// drawn from that pool). Behaves IDENTICALLY to a normal paid deal going live —
+// same status flip, CLBdeal serial, amounts, receipt (Payment row for direct),
+// chat system messages, popups, and in-app + WhatsApp "deal is live" to both
+// parties — by reusing the exact activation helpers. Only the Razorpay
+// order-create/verify wrapper is skipped. Payouts stay manual; no auto-refund.
+//
+//   • DIRECT   → activateDirectDeal (WG_ paymentReferenceId) + directDealLiveNotify
+//   • CAMPAIGN → activateDealEscrow (WG_ paymentReferenceId) + dealLiveNotify
+//   • BARTER   → rejected (born IN_ESCROW, never PENDING_PAYMENT)
+//
+// Idempotent: a deal already IN_ESCROW returns 200 no-op. RBAC: adminGuard gates
+// /admin/deals under the deal-management section (same as simulate-payout).
+router.post("/admin/deals/:id/force-escrow", async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params as Record<string, string>;
+  const reason = ((req.body?.reason as string | undefined) ?? "").trim();
+  const confirm = req.body?.confirm === true;
+  if (!confirm) { res.status(400).json({ error: "Confirmation is required" }); return; }
+  if (!reason) { res.status(400).json({ error: "Reason is required" }); return; }
+
+  const adminId = (req as any).admin?.id ?? (req as any).adminId ?? null;
+  const wgRef = `WG_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Lock the deal row; LEFT JOIN Campaign so a direct deal (no campaignId) still
+    // returns, while a campaign deal also carries campName/campaignId/timelineDays
+    // needed by activateDealEscrow + dealLiveNotify.
+    const q = await client.query(
+      `SELECT d.*, c.name AS "campName", c."timelineDays" AS "campTimelineDays"
+         FROM "Deal" d
+         LEFT JOIN "Campaign" c ON c.id = d."campaignId"
+        WHERE d.id = $1 FOR UPDATE OF d`,
+      [id]
+    );
+    const deal = q.rows[0];
+    if (!deal) { await client.query("ROLLBACK"); res.status(404).json({ error: "Deal not found" }); return; }
+
+    // Idempotent: already live → no-op success (mirrors verify-payment).
+    if (deal.status === "IN_ESCROW") {
+      await client.query("ROLLBACK");
+      res.json({ ok: true, status: "IN_ESCROW", dealId: id, orderId: deal.orderId, duplicate: true });
+      return;
+    }
+    if (deal.source === "BARTER") {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: "Barter deals are born in escrow — force-escrow does not apply" });
+      return;
+    }
+    if (deal.source !== "DIRECT" && deal.source !== "CAMPAIGN") {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: `Unsupported deal source: ${deal.source}` });
+      return;
+    }
+    if (deal.status !== "PENDING_PAYMENT") {
+      await client.query("ROLLBACK");
+      res.status(409).json({ error: `Deal is in status ${deal.status}` });
+      return;
+    }
+
+    const brandId = deal.brandId as string;
+    let a: { dealOrderId: string; totalPayable: number; gstAmount: number; creatorPayout: number };
+
+    if (deal.source === "DIRECT") {
+      a = await activateDirectDeal(client, deal, brandId, wgRef);
+      await client.query("COMMIT");
+      await directDealLiveNotify(id!, deal, brandId, a);
+    } else {
+      // CAMPAIGN
+      a = await activateDealEscrow(client, deal, wgRef);
+      await client.query("COMMIT");
+      await dealLiveNotify(deal, brandId, id!);
+    }
+
+    logger.info(
+      { dealId: id, source: deal.source, orderId: a.dealOrderId, wgRef, adminId, reason },
+      "admin force-escrow: deal moved to IN_ESCROW without Razorpay charge"
+    );
+    res.json({
+      ok: true, status: "IN_ESCROW", dealId: id, source: deal.source,
+      orderId: a.dealOrderId, paymentReferenceId: wgRef,
+      totalPayable: a.totalPayable, gstAmount: a.gstAmount, creatorPayout: a.creatorPayout,
+    });
+  } catch (e: any) {
+    try { await client.query("ROLLBACK"); } catch { /* already rolled back/committed */ }
+    logger.error({ err: e, dealId: id }, "admin force-escrow failed");
+    res.status(500).json({ error: e?.message ?? "Force-escrow failed" });
+  } finally {
+    client.release();
+  }
 });
 
 // =====================================================

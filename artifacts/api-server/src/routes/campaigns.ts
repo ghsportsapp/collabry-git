@@ -62,7 +62,10 @@ const CONTACT_REGEX = /(\+?\d[\d\s\-]{8,}\d|[\w.-]+@[\w.-]+\.[a-z]{2,}|https?:\/
  * Razorpay payment id (null for the stub). Caller must hold a FOR UPDATE lock
  * on the deal row and have checked status === 'PENDING_PAYMENT'.
  */
-async function activateDealEscrow(client: any, d: any, paymentReferenceId: string | null): Promise<{ dealOrderId: string; totalPayable: number; gstAmount: number; creatorPayout: number }> {
+// Exported so the admin force-escrow path (dealPipeline.ts) can reuse the exact
+// same campaign-deal activation — status flip, orderId/CLBdeal serial, amounts,
+// CampaignSlot row — as a normally-paid campaign deal.
+export async function activateDealEscrow(client: any, d: any, paymentReferenceId: string | null): Promise<{ dealOrderId: string; totalPayable: number; gstAmount: number; creatorPayout: number }> {
   const price = parseFloat(d.totalAgreedValue);
   const gstRate = parseFloat(d.gstRateLocked ?? "18") || 18;
   const gstAmount = +(price * gstRate / 100).toFixed(2);
@@ -70,6 +73,11 @@ async function activateDealEscrow(client: any, d: any, paymentReferenceId: strin
   const commRate = parseFloat(d.commissionRate ?? d.commissionRateLocked ?? "5");
   const creatorPayout = +(price * (1 - commRate / 100)).toFixed(2);
 
+  // Serialize CLBdeal serial-number allocation across ALL concurrent activations
+  // (normal paid + force-escrow). Transaction-scoped: released on COMMIT/ROLLBACK.
+  // Same hashtext(constant) advisory-lock pattern used by credit purchases, and
+  // the SAME constant as the direct path so the two share one global sequence.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('deal_order_seq'))`);
   const orderSeqRow = await client.query(`SELECT COUNT(*) FROM "Deal" WHERE "orderId" IS NOT NULL`);
   const orderSeq = parseInt(orderSeqRow.rows[0].count as string) + 1;
   const dealOrderId = `CLBdeal${String(orderSeq).padStart(6, "0")}`;
@@ -92,8 +100,11 @@ async function activateDealEscrow(client: any, d: any, paymentReferenceId: strin
   return { dealOrderId, totalPayable, gstAmount, creatorPayout };
 }
 
-/** "Deal is live" creator notification + both-party celebration popups. */
-async function dealLiveNotify(d: any, brandId: string, dealId: string): Promise<void> {
+/** "Deal is live" creator notification + both-party celebration popups.
+ *  Exported so the admin force-escrow path fires identical live-deal
+ *  notifications/popups as a normally-paid campaign deal. Requires d.campName,
+ *  d.creatorId. */
+export async function dealLiveNotify(d: any, brandId: string, dealId: string): Promise<void> {
   await createNotification({
     userId: d.creatorId as string, userType: "CREATOR", type: "DEAL_LIVE",
     title: "Deal Started!",

@@ -1159,8 +1159,16 @@ async function computeDirectDealAmounts(deal: any): Promise<{ subtotal: number; 
 
 // Moves a PENDING_PAYMENT direct deal into escrow + records the Payment row.
 // Caller must hold a FOR UPDATE lock and have checked status === 'PENDING_PAYMENT'.
-async function activateDirectDeal(client: PoolClient, deal: any, brandId: string, paymentReferenceId: string) {
+// Exported so the admin force-escrow path (dealPipeline.ts) can reuse the exact
+// same activation — status flip, orderId/CLBdeal serial, amounts, Payment row —
+// as a normally-paid deal.
+export async function activateDirectDeal(client: PoolClient, deal: any, brandId: string, paymentReferenceId: string) {
   const a = await computeDirectDealAmounts(deal);
+  // Serialize CLBdeal serial-number allocation across ALL concurrent activations
+  // (normal paid + force-escrow). Transaction-scoped: released on COMMIT/ROLLBACK.
+  // Same hashtext(constant) advisory-lock pattern used by credit purchases. Two
+  // activations can no longer read the same COUNT(*) and mint a duplicate orderId.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('deal_order_seq'))`);
   const orderSeqRow = await client.query(`SELECT COUNT(*) FROM "Deal" WHERE "orderId" IS NOT NULL`);
   const dealOrderId = `CLBdeal${String(parseInt(orderSeqRow.rows[0].count as string) + 1).padStart(6, "0")}`;
   const cfg = await client.query(`SELECT value FROM "PlatformConfig" WHERE key='require_courier_awb'`);
@@ -1188,7 +1196,9 @@ async function activateDirectDeal(client: PoolClient, deal: any, brandId: string
 }
 
 // Post-commit: escrow chat messages + live notifications for a direct deal.
-async function directDealLiveNotify(id: string, deal: any, brandId: string, a: { totalPayable: number; gstAmount: number; creatorPayout: number }): Promise<void> {
+// Exported so the admin force-escrow path fires the identical live-deal
+// notifications/popups/chat system messages as a normally-paid deal.
+export async function directDealLiveNotify(id: string, deal: any, brandId: string, a: { totalPayable: number; gstAmount: number; creatorPayout: number }): Promise<void> {
   const escrowMsg = `🔒 Escrow confirmed. Deal is now LIVE! Payment of ₹${a.totalPayable.toLocaleString("en-IN")} (incl. ₹${a.gstAmount.toLocaleString("en-IN")} GST) received and is held in escrow.`;
   const addressMsg = deal.productRequired
     ? `📍 This deal includes product shipping. Creator, please share your full delivery address (door/flat no., street, city, state, PIN) in this chat so the brand can ship to you.`

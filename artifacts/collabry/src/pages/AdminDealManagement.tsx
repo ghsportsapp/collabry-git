@@ -528,6 +528,13 @@ function AllDealsList() {
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelMsg, setCancelMsg] = useState("");
 
+  // Force Escrow modal (prepaid White-Glove: move PENDING_PAYMENT → live with no
+  // Razorpay charge; required reason)
+  const [forceDeal, setForceDeal] = useState<any | null>(null);
+  const [forceReason, setForceReason] = useState("");
+  const [forceLoading, setForceLoading] = useState(false);
+  const [forceMsg, setForceMsg] = useState("");
+
   // Discount modal (super-admin only)
   const [discountDeal, setDiscountDeal] = useState<any | null>(null);
   const [discountPct, setDiscountPct] = useState("");
@@ -749,6 +756,34 @@ function AllDealsList() {
       setTimeout(() => { setCancelDeal(null); load(); }, 1400);
     } catch { setCancelMsg("Network error"); }
     finally { setCancelLoading(false); }
+  }
+
+  // Force Escrow: only a PENDING_PAYMENT direct/campaign deal (barter is born in
+  // escrow). Moves it live with no Razorpay charge — for prepaid White-Glove brands.
+  const canForceEscrow = (d: any) =>
+    d.status === "PENDING_PAYMENT" && d.source !== "BARTER";
+
+  function openForceEscrowModal(deal: any) {
+    setForceDeal(deal);
+    setForceReason("");
+    setForceMsg("");
+  }
+
+  async function confirmForceEscrow() {
+    if (!forceDeal) return;
+    if (!forceReason.trim()) { setForceMsg("Reason is required"); return; }
+    setForceLoading(true); setForceMsg("");
+    try {
+      const r = await adminFetch(`${BASE_URL}/api/admin/deals/${forceDeal.id}/force-escrow`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: forceReason.trim(), confirm: true }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setForceMsg(d.error ?? "Force-escrow failed"); return; }
+      setForceMsg(d.duplicate ? "✅ Deal was already live" : "✅ Deal is now live (no charge)");
+      setTimeout(() => { setForceDeal(null); load(); }, 1400);
+    } catch { setForceMsg("Network error"); }
+    finally { setForceLoading(false); }
   }
 
   const canPay = (d: any) =>
@@ -1058,6 +1093,58 @@ function AllDealsList() {
                 className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
                 style={{ background: "rgba(239,68,68,0.85)" }}>
                 {cancelLoading ? "Cancelling…" : "✕ Cancel Deal"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Force Escrow Modal (prepaid White-Glove: live with no Razorpay charge) ── */}
+      {forceDeal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4"
+          style={{ background: "rgba(0,0,0,0.82)" }}
+          onClick={e => { if (e.target === e.currentTarget) setForceDeal(null); }}>
+          <div className="w-full max-w-md rounded-2xl p-6 space-y-5"
+            style={{ background: "#0F0F18", border: "1px solid rgba(168,85,247,0.45)", boxShadow: "0 24px 80px rgba(0,0,0,0.85)", fontFamily: POPPINS }}>
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-white font-bold text-base">Force Escrow (no charge)</h3>
+                <p className="text-white/70 text-[11px] mt-0.5">{forceDeal.brandName} → {forceDeal.creatorName}</p>
+              </div>
+              <button onClick={() => setForceDeal(null)}><X className="w-5 h-5 text-white/70" /></button>
+            </div>
+
+            <div className="rounded-xl p-3.5 flex gap-2.5"
+              style={{ background: "rgba(168,85,247,0.10)", border: "1px solid rgba(168,85,247,0.35)" }}>
+              <span className="text-base leading-none">⚡</span>
+              <p className="text-[12px] leading-relaxed" style={{ color: "#d8b4fe" }}>
+                This marks the deal live (same as a paid deal) and issues a billing receipt
+                <span className="font-bold"> without charging Razorpay</span>. Use only for prepaid White-Glove brands.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-white/80 text-xs font-semibold uppercase tracking-wider">
+                Reason <span className="text-red-400">(required)</span>
+              </label>
+              <textarea value={forceReason} onChange={e => setForceReason(e.target.value)}
+                placeholder="e.g. Prepaid White-Glove pool — brand already paid lump sum (internal audit)…" rows={3}
+                className="w-full px-3 py-2.5 rounded-lg text-white text-sm outline-none resize-none"
+                style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)" }} />
+            </div>
+
+            {forceMsg && <p className={`text-sm text-center ${forceMsg.startsWith("✅") ? "text-green-400" : "text-red-400"}`}>{forceMsg}</p>}
+
+            <div className="flex gap-3">
+              <button onClick={() => setForceDeal(null)}
+                className="flex-1 py-2.5 rounded-full text-white/90 text-sm font-semibold"
+                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}>
+                Back
+              </button>
+              <button disabled={forceLoading || !forceReason.trim()} onClick={confirmForceEscrow}
+                className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg, #7c3aed, #a855f7)" }}>
+                {forceLoading ? "Activating…" : "⚡ Force Escrow"}
               </button>
             </div>
           </div>
@@ -1506,6 +1593,14 @@ function AllDealsList() {
                     <MessageSquare className="w-3 h-3" />
                     Chat
                   </button>
+
+                  {canForceEscrow(d) && (
+                    <button onClick={() => openForceEscrowModal(d)}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-white"
+                      style={{ background: "linear-gradient(135deg, #7c3aed, #a855f7)" }}>
+                      ⚡ Force Escrow (no charge)
+                    </button>
+                  )}
 
                   {canPay(d) && (
                     <button onClick={() => openPayModal(d)}
