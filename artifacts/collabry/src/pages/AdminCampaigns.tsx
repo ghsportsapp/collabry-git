@@ -106,6 +106,7 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
         productDeliveryDays: d.productDeliveryDays != null ? String(d.productDeliveryDays) : "",
         targetGender: d.targetGender ?? "", targetAge: d.targetAge ?? "", targetLocation: d.targetLocation ?? "",
         pricePerCreator: String(d.pricePerCreator ?? ""), productRequired: !!d.productRequired,
+        amazonUrl: d.amazonUrl ?? "",
       });
     }
   };
@@ -121,6 +122,7 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
       timelineDays: editForm.timelineDays, deliveryWindowDays: editForm.deliveryWindowDays,
       productDeliveryDays: editForm.productDeliveryDays === "" ? null : editForm.productDeliveryDays,
       targetGender: editForm.targetGender, targetAge: editForm.targetAge, targetLocation: editForm.targetLocation,
+      amazonUrl: editForm.amazonUrl ?? "",
     };
     // Price + productRequired only while pending (backend also enforces this).
     if (pending) { payload.pricePerCreator = editForm.pricePerCreator; payload.productRequired = editForm.productRequired; }
@@ -289,6 +291,7 @@ export default function AdminCampaigns({ embedded = false }: { embedded?: boolea
                         <EditArea label="Reel script" value={editForm.reelScript ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, reelScript: v }))} />
                         <EditArea label="Key message" value={editForm.keyMessage ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, keyMessage: v }))} />
                         <EditArea label="Dos & Don'ts" value={editForm.dosAndDonts ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, dosAndDonts: v }))} />
+                        <EditField label="Amazon link (optional — tracks clicks for deals that go live after saving)" type="url" value={editForm.amazonUrl ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, amazonUrl: v }))} />
                         <EditField label="Product name" value={editForm.productName ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, productName: v }))} />
                         <EditArea label="Product description" value={editForm.productDescription ?? ""} onChange={v => setEditForm((f: any) => ({ ...f, productDescription: v }))} />
                         <div className="grid grid-cols-2 gap-2">

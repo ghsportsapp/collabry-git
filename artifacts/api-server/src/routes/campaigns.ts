@@ -1901,6 +1901,14 @@ router.post("/admin/campaigns/:id/edit", async (req: Request, res: Response): Pr
     const v = typeof body["referenceVideoUrl"] === "string" ? (body["referenceVideoUrl"] as string).trim().slice(0, 2000) : "";
     set(`"referenceVideoUrl"=$?`, v || null);
   }
+  // Optional per-collab Amazon destination URL — same validation + column the
+  // brand-side AmazonUrlField writes to. Blank clears it. The existing live-deal
+  // hook (generateAmazonLinkForDeal) picks this up for deals that go live after.
+  if (!err && has("amazonUrl")) {
+    const parsed = parseAmazonUrl(body["amazonUrl"]);
+    if ("error" in parsed) err = parsed.error;
+    else set(`"amazonUrl"=$?`, parsed.url);
+  }
   if (!err && has("timelineDays")) {
     const t = parseInt(String(body["timelineDays"]));
     if (isNaN(t) || t < 7 || t > 15) err = "Content delivery timeline must be between 7 and 15 days";
@@ -2431,6 +2439,14 @@ router.post("/admin/barter/:id/edit", async (req: Request, res: Response): Promi
   if (!err && has("referenceVideoUrl")) {
     const v = typeof body["referenceVideoUrl"] === "string" ? (body["referenceVideoUrl"] as string).trim().slice(0, 2000) : "";
     set(`"referenceVideoUrl"=$?`, v || null);
+  }
+  // Optional per-collab Amazon destination URL — same validation + column the
+  // brand-side AmazonUrlField writes to. Blank clears it. The existing live-deal
+  // hook (generateAmazonLinkForDeal) picks this up for deals that go live after.
+  if (!err && has("amazonUrl")) {
+    const parsed = parseAmazonUrl(body["amazonUrl"]);
+    if ("error" in parsed) err = parsed.error;
+    else set(`"amazonUrl"=$?`, parsed.url);
   }
   if (!err && has("timelineDays")) {
     const t = parseInt(String(body["timelineDays"]));
