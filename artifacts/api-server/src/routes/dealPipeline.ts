@@ -11,6 +11,7 @@ import {
   listSubmissionsForDeal,
 } from "../lib/dealSubmissions";
 import { logger } from "../lib/logger";
+import { isWhatsAppEnabled, sendWhatsApp, toWhatsAppNumber } from "../lib/aisensy";
 // Reused activation helpers so an admin force-escrow produces byte-for-byte the
 // same side-effects as a normally-paid deal going live.
 import { activateDirectDeal, directDealLiveNotify } from "./dealsNegotiation";
@@ -1527,6 +1528,240 @@ router.post("/admin/deals/:id/force-escrow", async (req: Request, res: Response)
   } finally {
     client.release();
   }
+});
+
+// =====================================================
+// ADMIN: REOPEN EXPIRED DEAL
+// =====================================================
+// Reopens a timeline-/payment-EXPIRED deal to the EXACT stage it was at just
+// before it expired, giving the responsible party `days` more time. No money
+// moves (escrow stays HELD; PENDING_PAYMENT has none; payout stays manual).
+//
+//   • Restore target = fromStage of the latest toStage='EXPIRED' DealStageEvent
+//     (the BEFORE-UPDATE trigger records every status change). None → 422.
+//   • Only status='EXPIRED' is reopenable (COMPLETED/CANCELLED/REJECTED → 409).
+//   • PENDING_PAYMENT  → paymentDeadlineAt = NOW()+days (payment-timeout resumes)
+//     any other stage  → deadlineAt        = NOW()+days (dealExpiry resumes)
+//   • Campaign/barter: atomically re-claim one slot (slotsFilled+1 guarded by
+//     slotCount); full → 409 + full rollback. Revive the existing CampaignSlot.
+//   • Both parties: in-app popup + notification + one AiSensy WhatsApp each.
+// RBAC: adminGuard gates /admin/deals under the deal-management section.
+const REOPEN_CREATOR_CAMPAIGN = () => process.env["AISENSY_DEAL_REOPENED_CREATOR_CAMPAIGN"]?.trim() || "deal_reopened_creator";
+const REOPEN_BRAND_CAMPAIGN = () => process.env["AISENSY_DEAL_REOPENED_BRAND_CAMPAIGN"]?.trim() || "deal_reopened_brand";
+
+router.post("/admin/deals/:id/reopen", async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params as Record<string, string>;
+  const confirm = req.body?.confirm === true;
+  const days = Number(req.body?.days);
+  if (!confirm) { res.status(400).json({ error: "Confirmation is required" }); return; }
+  if (!Number.isInteger(days) || days < 1 || days > 30) {
+    res.status(400).json({ error: "Days must be an integer between 1 and 30" }); return;
+  }
+  const adminId = (req as any).admin?.id ?? (req as any).adminId ?? null;
+
+  const client = await pool.connect();
+  // Captured inside the txn, used post-commit for notifications/WhatsApp.
+  let ctx: {
+    source: string; fromStage: string; brandId: string; creatorId: string;
+    brandName: string; creatorName: string; brandPhone: string | null; creatorPhone: string | null;
+  } | null = null;
+
+  try {
+    await client.query("BEGIN");
+    const q = await client.query(
+      `SELECT d.id, d.source, d.status, d."campaignId", d."barterId", d."brandId", d."creatorId",
+              b."brandName" AS brand_name,
+              c."fullName" AS creator_name, c."instagramHandle" AS creator_handle, c.phone AS creator_phone,
+              (SELECT v.value
+                 FROM "BrandCustomFieldValue" v
+                 JOIN "BrandSignupField" f ON f.id = v."fieldId"
+                WHERE v."brandId" = d."brandId" AND f."fieldType" = 'tel'
+                ORDER BY f."displayOrder", f."createdAt"
+                LIMIT 1) AS brand_phone
+         FROM "Deal" d
+         LEFT JOIN "Brand" b ON b.id = d."brandId"
+         LEFT JOIN "Creator" c ON c.id = d."creatorId"
+        WHERE d.id = $1 FOR UPDATE OF d`,
+      [id]
+    );
+    const deal = q.rows[0];
+    if (!deal) { await client.query("ROLLBACK"); res.status(404).json({ error: "Deal not found" }); return; }
+
+    // Idempotent / guarded: only a timeline-EXPIRED deal is reopenable.
+    if (deal.status !== "EXPIRED") {
+      await client.query("ROLLBACK");
+      res.status(409).json({ error: `Only expired deals can be reopened (deal is ${deal.status})` });
+      return;
+    }
+
+    // Restore target = the stage immediately before the latest EXPIRED transition.
+    const ev = await client.query(
+      `SELECT "fromStage" FROM "DealStageEvent"
+        WHERE "dealId"=$1 AND "toStage"='EXPIRED'
+        ORDER BY "changedAt" DESC LIMIT 1`,
+      [id]
+    );
+    const fromStage = ev.rows[0]?.fromStage as string | null | undefined;
+    if (!fromStage) {
+      await client.query("ROLLBACK");
+      res.status(422).json({ error: "Cannot determine prior stage; resolve manually" });
+      return;
+    }
+
+    // Campaign/barter: re-claim exactly one slot, atomically guarded against
+    // over-fill. Both expiry paths freed the slot, so a reopen always re-claims.
+    if (deal.source === "CAMPAIGN" && deal.campaignId) {
+      const claim = await client.query(
+        `UPDATE "Campaign" SET "slotsFilled"="slotsFilled"+1
+          WHERE id=$1 AND "slotsFilled" < "slotCount"
+         RETURNING id`,
+        [deal.campaignId]
+      );
+      if (!claim.rows[0]) {
+        const info = await client.query(`SELECT name,"slotsFilled","slotCount" FROM "Campaign" WHERE id=$1`, [deal.campaignId]);
+        const c = info.rows[0];
+        await client.query("ROLLBACK");
+        res.status(409).json({ error: `'${c?.name ?? "Campaign"}' is full (${c?.slotsFilled ?? "?"}/${c?.slotCount ?? "?"}). Free a slot or increase the slot count before reopening.` });
+        return;
+      }
+      // Revive the existing (soft-refunded) slot row rather than inserting a duplicate.
+      await client.query(
+        `UPDATE "CampaignSlot" SET "refundedAt"=NULL,"escrowStatus"='COMMITTED' WHERE "dealId"=$1`,
+        [id]
+      );
+    } else if (deal.source === "BARTER" && deal.barterId) {
+      const claim = await client.query(
+        `UPDATE "BarterCampaign" SET "slotsFilled"="slotsFilled"+1
+          WHERE id=$1 AND "slotsFilled" < "slotCount"
+         RETURNING id`,
+        [deal.barterId]
+      );
+      if (!claim.rows[0]) {
+        const info = await client.query(`SELECT name,"slotsFilled","slotCount" FROM "BarterCampaign" WHERE id=$1`, [deal.barterId]);
+        const c = info.rows[0];
+        await client.query("ROLLBACK");
+        res.status(409).json({ error: `'${c?.name ?? "Campaign"}' is full (${c?.slotsFilled ?? "?"}/${c?.slotCount ?? "?"}). Free a slot or increase the slot count before reopening.` });
+        return;
+      }
+    }
+
+    // Restore status + re-arm the right deadline for the right party. Reset the
+    // inactivity counters + creatorActionDueSince so nudges re-escalate cleanly
+    // within the new window. deadlineAt is set directly; timelineDays is untouched.
+    if (fromStage === "PENDING_PAYMENT") {
+      await client.query(
+        `UPDATE "Deal" SET status=$2,
+            "paymentDeadlineAt"=NOW() + make_interval(days => $3),
+            "conceptInactivityStage"=0, "finalInactivityStage"=0,
+            "creatorActionDueSince"=NOW()
+          WHERE id=$1`,
+        [id, fromStage, days]
+      );
+    } else {
+      await client.query(
+        `UPDATE "Deal" SET status=$2,
+            "deadlineAt"=NOW() + make_interval(days => $3),
+            "conceptInactivityStage"=0, "finalInactivityStage"=0,
+            "creatorActionDueSince"=NOW()
+          WHERE id=$1`,
+        [id, fromStage, days]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    ctx = {
+      source: deal.source,
+      fromStage,
+      brandId: deal.brandId,
+      creatorId: deal.creatorId,
+      brandName: (deal.brand_name as string | null)?.trim() || "there",
+      creatorName: (deal.creator_name as string | null)?.trim() || (deal.creator_handle as string | null)?.trim() || "the creator",
+      brandPhone: (deal.brand_phone as string | null) ?? null,
+      creatorPhone: (deal.creator_phone as string | null) ?? null,
+    };
+  } catch (e: any) {
+    try { await client.query("ROLLBACK"); } catch { /* already settled */ }
+    logger.error({ err: e, dealId: id }, "admin reopen failed");
+    res.status(500).json({ error: e?.message ?? "Reopen failed" });
+    return;
+  } finally {
+    client.release();
+  }
+
+  // Only reached on the committed success path (every guard above responds and
+  // returns inside the try). The guard narrows ctx for TypeScript.
+  if (!ctx) return;
+
+  // ── Post-commit, fire-and-forget: audit + notifications + WhatsApp ──
+  logger.info({ dealId: id, fromStage: ctx.fromStage, days, adminId }, "admin reopen: deal reopened");
+
+  // Which deals tab the "View deal" CTA should land on.
+  const tab = ctx.fromStage === "PENDING_PAYMENT" ? "pending" : "live";
+  const creatorCta = `/home-creator/deals?tab=${tab}&deal=${id}`;
+  const brandCta = `/home-brand/deals?tab=${tab}&deal=${id}`;
+
+  void createSystemMessage(id, `↻ Deal reopened by Collabry — ${days} more day(s) to complete it.`).catch(() => {});
+
+  // Creator — counterparty is the brand.
+  void createNotification({
+    userId: ctx.creatorId, userType: "CREATOR", type: "DEAL_REOPENED",
+    title: "Deal reopened",
+    body: `Your deal with ${ctx.brandName} has been reopened by Collabry — let's finish it.`,
+    relatedEntityType: "DEAL", relatedEntityId: id,
+  }).catch(() => {});
+  void createPopup({
+    userId: ctx.creatorId, userType: "CREATOR", type: "DEAL_REOPENED",
+    title: "Deal reopened",
+    body: `Your deal with ${ctx.brandName} has been reopened by Collabry — let's finish it.`,
+    ctaText: "View deal", ctaPath: creatorCta,
+    isCelebration: false, relatedEntityId: id,
+  }).catch(() => {});
+
+  // Brand — counterparty is the creator.
+  void createNotification({
+    userId: ctx.brandId, userType: "BRAND", type: "DEAL_REOPENED",
+    title: "Deal reopened",
+    body: `Your deal with ${ctx.creatorName} has been reopened by Collabry — let's finish it.`,
+    relatedEntityType: "DEAL", relatedEntityId: id,
+  }).catch(() => {});
+  void createPopup({
+    userId: ctx.brandId, userType: "BRAND", type: "DEAL_REOPENED",
+    title: "Deal reopened",
+    body: `Your deal with ${ctx.creatorName} has been reopened by Collabry — let's finish it.`,
+    ctaText: "View deal", ctaPath: brandCta,
+    isCelebration: false, relatedEntityId: id,
+  }).catch(() => {});
+
+  // WhatsApp — two direct AiSensy sends. Fire-and-forget; a disabled channel or
+  // an undialable number is a non-event (notifications already fired).
+  if (isWhatsAppEnabled()) {
+    const c = ctx;
+    const creatorDest = toWhatsAppNumber(c.creatorPhone);
+    if (creatorDest) {
+      void sendWhatsApp({
+        campaignName: REOPEN_CREATOR_CAMPAIGN(),
+        destination: creatorDest,
+        userName: c.creatorName,
+        templateParams: [c.creatorName, c.brandName, String(days)],
+      }).catch((e) => logger.error({ err: e, dealId: id }, "reopen WhatsApp (creator) failed"));
+    } else {
+      logger.debug({ dealId: id }, "reopen WhatsApp (creator) skipped — no dialable phone");
+    }
+    const brandDest = toWhatsAppNumber(c.brandPhone);
+    if (brandDest) {
+      void sendWhatsApp({
+        campaignName: REOPEN_BRAND_CAMPAIGN(),
+        destination: brandDest,
+        userName: c.brandName,
+        templateParams: [c.brandName, c.creatorName, String(days)],
+      }).catch((e) => logger.error({ err: e, dealId: id }, "reopen WhatsApp (brand) failed"));
+    } else {
+      logger.debug({ dealId: id }, "reopen WhatsApp (brand) skipped — no dialable phone");
+    }
+  }
+
+  res.json({ ok: true, dealId: id, restoredStage: ctx.fromStage, days });
 });
 
 // =====================================================

@@ -535,6 +535,12 @@ function AllDealsList() {
   const [forceLoading, setForceLoading] = useState(false);
   const [forceMsg, setForceMsg] = useState("");
 
+  // Reopen modal (EXPIRED → previous stage with N more days)
+  const [reopenDeal, setReopenDeal] = useState<any | null>(null);
+  const [reopenDays, setReopenDays] = useState("3");
+  const [reopenLoading, setReopenLoading] = useState(false);
+  const [reopenMsg, setReopenMsg] = useState("");
+
   // Discount modal (super-admin only)
   const [discountDeal, setDiscountDeal] = useState<any | null>(null);
   const [discountPct, setDiscountPct] = useState("");
@@ -784,6 +790,33 @@ function AllDealsList() {
       setTimeout(() => { setForceDeal(null); load(); }, 1400);
     } catch { setForceMsg("Network error"); }
     finally { setForceLoading(false); }
+  }
+
+  // Reopen: only timeline-/payment-EXPIRED deals can be reopened.
+  const canReopen = (d: any) => d.status === "EXPIRED";
+
+  function openReopenModal(deal: any) {
+    setReopenDeal(deal);
+    setReopenDays("3");
+    setReopenMsg("");
+  }
+
+  async function confirmReopen() {
+    if (!reopenDeal) return;
+    const days = Number(reopenDays);
+    if (!Number.isInteger(days) || days < 1 || days > 30) { setReopenMsg("Enter whole days between 1 and 30"); return; }
+    setReopenLoading(true); setReopenMsg("");
+    try {
+      const r = await adminFetch(`${BASE_URL}/api/admin/deals/${reopenDeal.id}/reopen`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days, confirm: true }),
+      });
+      const d = await r.json();
+      if (!r.ok) { setReopenMsg(d.error ?? "Reopen failed"); return; }
+      setReopenMsg(`✅ Deal reopened to ${d.restoredStage ?? "previous stage"}`);
+      setTimeout(() => { setReopenDeal(null); load(); }, 1400);
+    } catch { setReopenMsg("Network error"); }
+    finally { setReopenLoading(false); }
   }
 
   const canPay = (d: any) =>
@@ -1145,6 +1178,54 @@ function AllDealsList() {
                 className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
                 style={{ background: "linear-gradient(135deg, #7c3aed, #a855f7)" }}>
                 {forceLoading ? "Activating…" : "⚡ Force Escrow"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Reopen Modal (EXPIRED → previous stage with N more days) ── */}
+      {reopenDeal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center px-4"
+          style={{ background: "rgba(0,0,0,0.82)" }}
+          onClick={e => { if (e.target === e.currentTarget) setReopenDeal(null); }}>
+          <div className="w-full max-w-md rounded-2xl p-6 space-y-5"
+            style={{ background: "#0F0F18", border: "1px solid rgba(34,211,238,0.45)", boxShadow: "0 24px 80px rgba(0,0,0,0.85)", fontFamily: POPPINS }}>
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-white font-bold text-base">Reopen deal</h3>
+                <p className="text-white/70 text-[11px] mt-0.5">{reopenDeal.brandName} → {reopenDeal.creatorName}</p>
+              </div>
+              <button onClick={() => setReopenDeal(null)}><X className="w-5 h-5 text-white/70" /></button>
+            </div>
+
+            <p className="text-white/70 text-xs leading-relaxed">
+              Reopen this expired deal to its previous stage and give the responsible party{" "}
+              <span className="text-white font-semibold">{Number(reopenDays) || 0}</span> more day(s). Both parties are notified.
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="text-white/80 text-xs font-semibold uppercase tracking-wider">
+                Extra days <span className="text-red-400">(1–30)</span>
+              </label>
+              <input type="number" min={1} max={30} step={1} value={reopenDays}
+                onChange={e => setReopenDays(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg text-white text-sm outline-none"
+                style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)" }} />
+            </div>
+
+            {reopenMsg && <p className={`text-sm text-center ${reopenMsg.startsWith("✅") ? "text-green-400" : "text-red-400"}`}>{reopenMsg}</p>}
+
+            <div className="flex gap-3">
+              <button onClick={() => setReopenDeal(null)}
+                className="flex-1 py-2.5 rounded-full text-white/90 text-sm font-semibold"
+                style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}>
+                Back
+              </button>
+              <button disabled={reopenLoading || !(Number(reopenDays) >= 1 && Number(reopenDays) <= 30)} onClick={confirmReopen}
+                className="flex-1 py-2.5 rounded-full text-white text-sm font-bold disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg, #0891b2, #22d3ee)" }}>
+                {reopenLoading ? "Reopening…" : "↻ Reopen deal"}
               </button>
             </div>
           </div>
@@ -1599,6 +1680,14 @@ function AllDealsList() {
                       className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-white"
                       style={{ background: "linear-gradient(135deg, #7c3aed, #a855f7)" }}>
                       ⚡ Force Escrow (no charge)
+                    </button>
+                  )}
+
+                  {canReopen(d) && (
+                    <button onClick={() => openReopenModal(d)}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-white"
+                      style={{ background: "linear-gradient(135deg, #0891b2, #22d3ee)" }}>
+                      ↻ Reopen deal
                     </button>
                   )}
 
