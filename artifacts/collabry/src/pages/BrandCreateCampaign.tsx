@@ -6,6 +6,7 @@ import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import { trackEvent } from "@/lib/analytics";
 import CampaignCreditInfo from "@/components/CampaignCreditInfo";
 import ShopifyCouponField from "@/components/ShopifyCouponField";
+import WooCouponField from "@/components/WooCouponField";
 import AmazonUrlField from "@/components/AmazonUrlField";
 
 interface Slab { id: string; label: string; minFollowers: number; maxFollowers: number | null; }
@@ -38,6 +39,7 @@ interface FormState {
   selectedCategories: Array<{ categoryId: string; name: string }>;
   selectedSlabs: string[];
   shopifyDiscountPercent: string;
+  wooDiscountPercent: string;
   amazonUrl: string;
 }
 
@@ -53,7 +55,7 @@ const DEFAULT_FORM: FormState = {
   productRequired: false, productName: "", productDescription: "", productDeliveryDays: "", productPhotos: [],
   pricePerCreator: "", slotCount: "1", timelineDays: "14", expiryDays: "30",
   targetGender: "Mixed", targetAge: "14-24", targetLocation: "Pan India",
-  selectedCategories: [], selectedSlabs: [], shopifyDiscountPercent: "", amazonUrl: "",
+  selectedCategories: [], selectedSlabs: [], shopifyDiscountPercent: "", wooDiscountPercent: "", amazonUrl: "",
 };
 
 function loadCampaignDraft(): { form: FormState; step: number } | null {
@@ -320,6 +322,7 @@ export default function BrandCreateCampaign() {
           productDeliveryDays: form.productRequired && form.productDeliveryDays ? parseInt(form.productDeliveryDays) : undefined,
           productPhotos: form.productRequired && form.productPhotos.length > 0 ? form.productPhotos : undefined,
           shopifyDiscountPercent: form.shopifyDiscountPercent.trim() || undefined,
+          wooDiscountPercent: form.wooDiscountPercent.trim() || undefined,
           amazonUrl: form.amazonUrl.trim() || undefined,
         }),
       });
@@ -545,6 +548,12 @@ export default function BrandCreateCampaign() {
               apiFetch={apiFetch}
               value={form.shopifyDiscountPercent}
               onChange={(v) => set("shopifyDiscountPercent", v)}
+            />
+
+            <WooCouponField
+              apiFetch={apiFetch}
+              value={form.wooDiscountPercent}
+              onChange={(v) => set("wooDiscountPercent", v)}
             />
 
             <AmazonUrlField

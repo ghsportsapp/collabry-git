@@ -53,6 +53,7 @@ import leadsRouter from "./leads";
 import adminManageAdminsRouter from "./adminManageAdmins";
 import chatbotRouter from "./chatbot";
 import shopifyRouter from "./shopify";
+import woocommerceRouter from "./woocommerce";
 import amazonRouter from "./amazon";
 import { adminGuard } from "../middleware/adminGuard";
 
@@ -115,6 +116,7 @@ router.use(leadsRouter);
 router.use(adminManageAdminsRouter);
 router.use(chatbotRouter);
 router.use(shopifyRouter);
+router.use(woocommerceRouter);
 router.use(amazonRouter);
 
 router.get("/server-time", (_req: Request, res: Response) => {

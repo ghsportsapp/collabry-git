@@ -7,6 +7,7 @@ import { useProfileUnlockCost } from "@/hooks/useProfileUnlockCost";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import { FirstDealOfferBanner, FirstDealDiscountPopup, type FirstDealDiscountInfo } from "@/components/FirstDealOffer";
 import ShopifyCouponField from "@/components/ShopifyCouponField";
+import WooCouponField from "@/components/WooCouponField";
 import AmazonUrlField from "@/components/AmazonUrlField";
 
 interface FullProfile {
@@ -860,6 +861,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
   const [maxScriptChars, setMaxScriptChars] = useState(2000);
   const [commissionRate, setCommissionRate] = useState(5);
   const [shopifyDiscountPercent, setShopifyDiscountPercent] = useState("");
+  const [wooDiscountPercent, setWooDiscountPercent] = useState("");
   const [amazonUrl, setAmazonUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -934,6 +936,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           postedBy,
           source,
           shopifyDiscountPercent: shopifyDiscountPercent.trim() || undefined,
+          wooDiscountPercent: wooDiscountPercent.trim() || undefined,
           amazonUrl: amazonUrl.trim() || undefined,
         }),
       });
@@ -1181,6 +1184,13 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           apiFetch={apiFetch}
           value={shopifyDiscountPercent}
           onChange={setShopifyDiscountPercent}
+        />
+
+        {/* WooCommerce creator coupon (optional) */}
+        <WooCouponField
+          apiFetch={apiFetch}
+          value={wooDiscountPercent}
+          onChange={setWooDiscountPercent}
         />
 
         {/* Amazon traffic link (optional) */}

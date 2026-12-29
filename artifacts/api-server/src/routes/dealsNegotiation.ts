@@ -9,6 +9,7 @@ import { createSystemMessage } from "../lib/dealChat";
 import { logger } from "../lib/logger";
 import { isActiveWhiteGloveMember } from "./whiteGlove";
 import { generateDiscountForDeal } from "../lib/shopify";
+import { generateWooCouponForDeal } from "../lib/woocommerce";
 import { generateAmazonLinkForDeal, amazonShortUrl } from "../lib/amazon";
 import crypto from "crypto";
 
@@ -970,6 +971,8 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
               dreq."postContent" as "postContent",
             sdc.code as "shopifyCode",
             d."shopifyDiscountPercent" as "shopifyDiscountPercent",
+            d."wooCode" as "wooCode",
+            d."wooDiscountPercent" as "wooDiscountPercent",
             d."amazonLinkCode" as "amazonLinkCode"
      FROM "Deal" d
      JOIN "Brand" b ON b.id=d."brandId"
@@ -1008,6 +1011,8 @@ router.get("/creator/deals", requireCreator, async (req: Request, res: Response)
       brand: { id: d.brandId, companyName: d.brandName, logoUrl: d.brandLogo },
       shopifyCode: d.shopifyCode ?? null,
       shopifyDiscountPercent: d.shopifyDiscountPercent != null ? Number(d.shopifyDiscountPercent) : null,
+      wooCode: d.wooCode ?? null,
+      wooDiscountPercent: d.wooDiscountPercent != null ? Number(d.wooDiscountPercent) : null,
       amazonLinkCode: d.amazonLinkCode ?? null,
       amazonLinkUrl: d.amazonLinkCode ? amazonShortUrl(d.amazonLinkCode) : null,
     })),
@@ -1247,6 +1252,9 @@ export async function directDealLiveNotify(id: string, deal: any, brandId: strin
   // Shopify discount code for this creator↔brand deal. Fire-and-forget: never
   // awaited and never throws, so a Shopify issue can't affect the live deal.
   void generateDiscountForDeal(id);
+  // WooCommerce coupon for this deal (if a WooCommerce coupon % was set) — same
+  // fire-and-forget contract.
+  void generateWooCouponForDeal(id);
   // Amazon short link for this deal (if the brand set an amazonUrl) — same
   // fire-and-forget contract.
   void generateAmazonLinkForDeal(id);
@@ -1364,7 +1372,7 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
   // stacking). Creator payout is unaffected — it is always the full subtotal.
   const rootId = req0.rootRequestId ?? req0.id;
   const fdd = await client.query(
-    `SELECT "firstDealDiscountPercent" AS pct, "shopifyDiscountPercent" AS "shopifyPct", "amazonUrl" AS "amazonUrl" FROM "DealRequest" WHERE id=$1`, [rootId]
+    `SELECT "firstDealDiscountPercent" AS pct, "shopifyDiscountPercent" AS "shopifyPct", "wooDiscountPercent" AS "wooPct", "amazonUrl" AS "amazonUrl" FROM "DealRequest" WHERE id=$1`, [rootId]
   );
   const rawFdd = num(fdd.rows[0]?.pct);
   const firstDealDiscountPercent = Math.min(100, Math.max(0, isNaN(rawFdd) ? 0 : rawFdd));
@@ -1373,6 +1381,8 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
   // from firstDealDiscountPercent (deal pricing) — carried onto the Deal so the
   // activation hook (generateDiscountForDeal) can create the creator's code.
   const shopifyDiscountPercent = fdd.rows[0]?.shopifyPct ?? null;
+  // Same for the WooCommerce coupon % (generateWooCouponForDeal).
+  const wooDiscountPercent = fdd.rows[0]?.wooPct ?? null;
   // Per-collab Amazon destination URL (snapshot on the round-1 root). NULL = no
   // link / untracked. Carried onto the Deal so the activation hook
   // (generateAmazonLinkForDeal) can mint the creator's short link code.
@@ -1395,9 +1405,9 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
        "max_delivery_days_snapshot","delivery_warning_day_snapshot",
        "max_delivery_extensions_snapshot","brand_response_hours_snapshot",
        "awb_correction_limit_snapshot","image_retention_days_snapshot",
-       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent","paymentDeadlineAt","shopifyDiscountPercent","amazonUrl")
+       "percent_split_snapshot","gstRateLocked","productImageUrl","discountPercent","paymentDeadlineAt","shopifyDiscountPercent","amazonUrl","wooDiscountPercent")
      VALUES (gen_random_uuid(),$1,$2,$3,$4,'PENDING_PAYMENT',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'NONE',NOW(),
-             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
+             $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
      RETURNING id`,
     [req0.id, req0.brandId, req0.creatorId, req0.source,
      req0.reelCount, req0.storyCount, req0.postCount,
@@ -1407,7 +1417,7 @@ async function createDealFromRequest(client: PoolClient, req0: RequestRow): Prom
      snap.maxDeliveryDays, snap.warningDay, snap.maxExtensions,
      snap.brandResponseHours, snap.awbCorrectionLimit, snap.imageRetentionDays,
      JSON.stringify(snap.splits), gstRate, req0.productImageUrl ?? null, firstDealDiscountPercent,
-     payDeadline.toISOString(), shopifyDiscountPercent, amazonUrl]
+     payDeadline.toISOString(), shopifyDiscountPercent, amazonUrl, wooDiscountPercent]
   );
   const dealId = ins.rows[0].id as string;
 

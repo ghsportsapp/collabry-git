@@ -76,6 +76,7 @@ const CreatorRequests = lazy(() => import("@/pages/CreatorRequests"));
 const CreatorDeals = lazy(() => import("@/pages/CreatorDeals"));
 const BrandDeals = lazy(() => import("@/pages/BrandDeals"));
 const BrandShopify = lazy(() => import("@/pages/BrandShopify"));
+const BrandWoo = lazy(() => import("@/pages/BrandWoo"));
 const BrandAmazon = lazy(() => import("@/pages/BrandAmazon"));
 const BrandNotifications = lazy(() => import("@/pages/BrandNotifications"));
 const BrandUnlockedProfiles = lazy(() => import("@/pages/BrandUnlockedProfiles"));
@@ -150,6 +151,7 @@ function Router() {
       <Route path="/creator/:username" component={BrandCreatorProfile} />
       <Route path="/home-brand/credits" component={BrandCredits} />
       <Route path="/home-brand/shopify" component={BrandShopify} />
+      <Route path="/home-brand/woocommerce" component={BrandWoo} />
       <Route path="/home-brand/amazon" component={BrandAmazon} />
 
       {/* Admin — login is public */}

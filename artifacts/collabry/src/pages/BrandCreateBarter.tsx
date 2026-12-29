@@ -5,6 +5,7 @@ import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { BrandLayout, POPPINS, PINK } from "@/components/BrandLayout";
 import CampaignCreditInfo from "@/components/CampaignCreditInfo";
 import ShopifyCouponField from "@/components/ShopifyCouponField";
+import WooCouponField from "@/components/WooCouponField";
 import AmazonUrlField from "@/components/AmazonUrlField";
 
 interface Slab { id: string; label: string; minFollowers: number; maxFollowers: number | null; }
@@ -23,7 +24,7 @@ const DEFAULT_BARTER_FORM: FormState = {
   campaignDescription: "", script: "", keyMessage: "", dosAndDonts: "",
   selectedCategories: [], selectedSlabs: [],
   targetGender: "All", targetAge: "14-24", targetLocation: "Pan India",
-  timelineDays: "7", deliveryWindowDays: "7", shopifyDiscountPercent: "", amazonUrl: "",
+  timelineDays: "7", deliveryWindowDays: "7", shopifyDiscountPercent: "", wooDiscountPercent: "", amazonUrl: "",
 };
 
 function loadBarterDraft(): { form: FormState; step: number } | null {
@@ -57,6 +58,7 @@ interface FormState {
   timelineDays: string;
   deliveryWindowDays: string;
   shopifyDiscountPercent: string;
+  wooDiscountPercent: string;
   amazonUrl: string;
 }
 
@@ -346,6 +348,7 @@ export default function BrandCreateBarter() {
           timelineDays: parseInt(form.timelineDays),
           deliveryWindowDays: parseInt(form.deliveryWindowDays),
           shopifyDiscountPercent: form.shopifyDiscountPercent.trim() || undefined,
+          wooDiscountPercent: form.wooDiscountPercent.trim() || undefined,
           amazonUrl: form.amazonUrl.trim() || undefined,
         }),
       });
@@ -489,6 +492,12 @@ export default function BrandCreateBarter() {
               apiFetch={apiFetch}
               value={form.shopifyDiscountPercent}
               onChange={(v) => set("shopifyDiscountPercent", v)}
+            />
+
+            <WooCouponField
+              apiFetch={apiFetch}
+              value={form.wooDiscountPercent}
+              onChange={(v) => set("wooDiscountPercent", v)}
             />
 
             <AmazonUrlField
