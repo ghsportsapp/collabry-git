@@ -33,26 +33,27 @@ export function amazonShortUrl(code: string): string {
 
 // ── Destination-URL parsing ────────────────────────────────────────────────────
 
+const INVALID_LINK = "Enter a valid link (must start with http:// or https://).";
+
 /**
- * Parse the optional per-collab Amazon destination URL from brand input.
+ * Parse the optional per-collab destination URL from brand/admin input. Any
+ * site is allowed (own website, Amazon, Flipkart, …); the "amazon" name is
+ * historical and matches the DB column.
  * - blank / null / undefined → { url: null }  (no link, untracked collab)
  * - a valid http(s) URL       → { url: trimmed }
  * - anything else             → { error }
- * Not restricted to amazon.* on purpose — brands may use amzn.to short links or
- * a storefront page. The value is only ever used as a 302 Location target.
+ * The value is only ever used as a 302 Location target.
  */
 export function parseAmazonUrl(v: unknown): { url: string | null } | { error: string } {
   if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) {
     return { url: null };
   }
-  if (typeof v !== "string") return { error: "Enter a valid Amazon link (https://…)." };
+  if (typeof v !== "string") return { error: INVALID_LINK };
   const s = v.trim();
   if (s.length > 2048) return { error: "That link is too long." };
-  let u: URL;
-  try { u = new URL(s); } catch { return { error: "Enter a valid Amazon link starting with https://" }; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") {
-    return { error: "Link must start with http:// or https://" };
-  }
+  // new URL() also accepts "https:example.com", which would not redirect
+  // correctly as a Location header, so require the "//" explicitly.
+  if (!/^https?:\/\//i.test(s) || !URL.canParse(s)) return { error: INVALID_LINK };
   return { url: s };
 }
 

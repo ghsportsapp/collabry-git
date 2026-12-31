@@ -3,9 +3,8 @@ import { useLocation } from "wouter";
 import {
   Search as SearchIcon, Sparkles, Megaphone, Gift,
   Coins, ArrowRight, X, Clock, ShieldCheck, BadgeCheck, LayoutGrid, Headphones,
-  IndianRupee, ChevronDown, ChevronUp, Crown, Trophy, ShoppingBag, MousePointerClick,
+  IndianRupee, ChevronDown, ChevronUp, Crown, Trophy,
 } from "lucide-react";
-import { Store } from "lucide-react";
 import { jsPDF } from "jspdf";
 
 function downloadInvoicePdf(imageUrl: string, filename: string) {
@@ -472,33 +471,6 @@ export default function BrandHome() {
           style={{ background: "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,100,0.14) 50%, rgba(60,0,80,0.18) 100%)", border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}
         >
           <Trophy className="w-4 h-4" style={{ color: PINK }} /> See Our Success Story
-        </button>
-
-        {/* ── Connect Shopify (track creator-driven sales) ── */}
-        <button
-          onClick={() => navigate("/home-brand/shopify")}
-          className="w-full rounded-2xl px-4 py-3.5 mb-5 flex items-center justify-center gap-2 text-white font-semibold text-sm transition-all hover:scale-[1.01]"
-          style={{ background: "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,100,0.14) 50%, rgba(60,0,80,0.18) 100%)", border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}
-        >
-          <ShoppingBag className="w-4 h-4" style={{ color: PINK }} /> Connect Shopify &amp; Track Sales
-        </button>
-
-        {/* ── Connect WooCommerce (track creator-driven sales) ── */}
-        <button
-          onClick={() => navigate("/home-brand/woocommerce")}
-          className="w-full rounded-2xl px-4 py-3.5 mb-5 flex items-center justify-center gap-2 text-white font-semibold text-sm transition-all hover:scale-[1.01]"
-          style={{ background: "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,100,0.14) 50%, rgba(60,0,80,0.18) 100%)", border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}
-        >
-          <Store className="w-4 h-4" style={{ color: PINK }} /> Connect WooCommerce &amp; Track Sales
-        </button>
-
-        {/* ── Amazon Traffic (track creator-driven clicks) ── */}
-        <button
-          onClick={() => navigate("/home-brand/amazon")}
-          className="w-full rounded-2xl px-4 py-3.5 mb-5 flex items-center justify-center gap-2 text-white font-semibold text-sm transition-all hover:scale-[1.01]"
-          style={{ background: "linear-gradient(135deg, rgba(240,24,122,0.22) 0%, rgba(180,0,100,0.14) 50%, rgba(60,0,80,0.18) 100%)", border: "1px solid rgba(240,24,122,0.38)", fontFamily: POPPINS }}
-        >
-          <MousePointerClick className="w-4 h-4" style={{ color: PINK }} /> Amazon Traffic &amp; Clicks
         </button>
 
         {/* ── Mobile quick stats (4 in a row, no card bg) ── */}

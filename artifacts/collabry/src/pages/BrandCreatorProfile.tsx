@@ -1193,7 +1193,7 @@ function RequestModal({ creator, onClose, onSuccess, apiFetch, source = "SEARCH"
           onChange={setWooDiscountPercent}
         />
 
-        {/* Amazon traffic link (optional) */}
+        {/* Traffic-tracking destination link (optional) */}
         <AmazonUrlField
           value={amazonUrl}
           onChange={setAmazonUrl}

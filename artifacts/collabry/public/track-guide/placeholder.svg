@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img">
+  <rect width="320" height="200" fill="#15151D"/>
+  <rect width="320" height="26" fill="#1F1F2A"/>
+  <circle cx="16" cy="13" r="4" fill="#3A3A48"/><circle cx="30" cy="13" r="4" fill="#3A3A48"/><circle cx="44" cy="13" r="4" fill="#3A3A48"/>
+  <rect x="16" y="42" width="66" height="8" rx="4" fill="#2A2A37"/>
+  <rect x="16" y="60" width="52" height="8" rx="4" fill="#2A2A37"/>
+  <rect x="16" y="78" width="60" height="8" rx="4" fill="#2A2A37"/>
+  <rect x="104" y="42" width="200" height="142" rx="8" fill="#1B1B25"/>
+  <g fill="none" stroke="#E14F69" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="182" y="84" width="44" height="34" rx="5"/>
+    <circle cx="194" cy="96" r="3"/>
+    <path d="M184 114l12-10 8 6 8-9 12 12"/>
+  </g>
+  <text x="204" y="144" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#A6A6B3">Screenshot</text>
+</svg>

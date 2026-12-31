@@ -58,13 +58,13 @@ export default function BrandAmazon() {
             <MousePointerClick className="w-6 h-6" style={{ color: PINK }} />
           </div>
           <div>
-            <h1 className="text-white font-bold text-xl">Amazon Traffic</h1>
-            <p className="text-white/60 text-sm">Track which creators drive clicks to your Amazon page via unique short links.</p>
+            <h1 className="text-white font-bold text-xl">Traffic Tracking</h1>
+            <p className="text-white/60 text-sm">Track which creators drive traffic to any of your pages — your website, Amazon, Flipkart, anywhere — via unique short links.</p>
           </div>
         </div>
 
         <div className="p-4 mb-5 text-white/70 text-sm leading-relaxed" style={card}>
-          Add an Amazon link to a creator deal, paid campaign or barter campaign. When the collab goes live, each creator gets a unique short link — every click on it is tracked below.
+          Add a destination link to a creator deal, paid campaign or barter campaign. When the collab goes live, each creator gets a unique short link — every click on it is tracked below.
         </div>
 
         {traffic && (
@@ -91,7 +91,7 @@ export default function BrandAmazon() {
           </div>
           {!traffic || traffic.rows.length === 0 ? (
             <p className="text-white/50 text-sm px-5 py-10 text-center">
-              No links yet. A unique link is generated for each creator when a collab with an Amazon link goes live.
+              No links yet. A unique link is generated for each creator when a collab with a destination link goes live.
             </p>
           ) : (
             <div className="overflow-x-auto">

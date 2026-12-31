@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
-import { Upload, ShoppingBag, Store, ChevronRight, MousePointerClick } from "lucide-react";
+import { Upload, ChevronRight, TrendingUp } from "lucide-react";
 import { useBrandAuth } from "@/contexts/BrandAuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { BrandLayout } from "@/components/BrandLayout";
@@ -439,46 +439,16 @@ export default function BrandProfile() {
         </div>
 
         <button
-          onClick={() => navigate("/home-brand/shopify")}
+          onClick={() => navigate("/home-brand/track")}
           className="mt-4 w-full p-5 rounded-2xl flex items-center gap-3 text-left hover:bg-white/5 transition-colors"
           style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
         >
           <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(225,79,105,0.12)", border: "1px solid rgba(225,79,105,0.28)" }}>
-            <ShoppingBag className="w-5 h-5" style={{ color: "#E14F69" }} />
+            <TrendingUp className="w-5 h-5" style={{ color: "#E14F69" }} />
           </div>
           <div className="flex-1 min-w-0">
-            <h3 className="text-white font-semibold text-sm">Shopify Sales</h3>
-            <p className="text-white/60 text-xs">Connect your store and track creator-driven sales.</p>
-          </div>
-          <ChevronRight className="w-4 h-4 text-white/40 flex-shrink-0" />
-        </button>
-
-        <button
-          onClick={() => navigate("/home-brand/woocommerce")}
-          className="mt-4 w-full p-5 rounded-2xl flex items-center gap-3 text-left hover:bg-white/5 transition-colors"
-          style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
-        >
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(225,79,105,0.12)", border: "1px solid rgba(225,79,105,0.28)" }}>
-            <Store className="w-5 h-5" style={{ color: "#E14F69" }} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-white font-semibold text-sm">WooCommerce Sales</h3>
-            <p className="text-white/60 text-xs">Connect your store and track creator-driven sales.</p>
-          </div>
-          <ChevronRight className="w-4 h-4 text-white/40 flex-shrink-0" />
-        </button>
-
-        <button
-          onClick={() => navigate("/home-brand/amazon")}
-          className="mt-4 w-full p-5 rounded-2xl flex items-center gap-3 text-left hover:bg-white/5 transition-colors"
-          style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}
-        >
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "rgba(225,79,105,0.12)", border: "1px solid rgba(225,79,105,0.28)" }}>
-            <MousePointerClick className="w-5 h-5" style={{ color: "#E14F69" }} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-white font-semibold text-sm">Amazon Traffic</h3>
-            <p className="text-white/60 text-xs">Track creator-driven clicks to your Amazon page.</p>
+            <h3 className="text-white font-semibold text-sm">Track Sales &amp; Traffic</h3>
+            <p className="text-white/60 text-xs">Connect your store or drop a link — see which creators drive your sales and traffic.</p>
           </div>
           <ChevronRight className="w-4 h-4 text-white/40 flex-shrink-0" />
         </button>

@@ -78,6 +78,7 @@ const BrandDeals = lazy(() => import("@/pages/BrandDeals"));
 const BrandShopify = lazy(() => import("@/pages/BrandShopify"));
 const BrandWoo = lazy(() => import("@/pages/BrandWoo"));
 const BrandAmazon = lazy(() => import("@/pages/BrandAmazon"));
+const BrandTrack = lazy(() => import("@/pages/BrandTrack"));
 const BrandNotifications = lazy(() => import("@/pages/BrandNotifications"));
 const BrandUnlockedProfiles = lazy(() => import("@/pages/BrandUnlockedProfiles"));
 const BrandPaymentReturn = lazy(() => import("@/pages/BrandPaymentReturn"));
@@ -153,6 +154,8 @@ function Router() {
       <Route path="/home-brand/shopify" component={BrandShopify} />
       <Route path="/home-brand/woocommerce" component={BrandWoo} />
       <Route path="/home-brand/amazon" component={BrandAmazon} />
+      <Route path="/home-brand/links" component={BrandAmazon} />
+      <Route path="/home-brand/track" component={BrandTrack} />
 
       {/* Admin — login is public */}
       <Route path="/admin-collabryangad/login" component={AdminLogin} />

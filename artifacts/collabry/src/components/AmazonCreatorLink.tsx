@@ -4,9 +4,9 @@ import { Link2, Copy, Check } from "lucide-react";
 const POPPINS = "'Poppins', sans-serif";
 
 /**
- * Creator-facing card showing the trackable Amazon link generated for THIS
+ * Creator-facing card showing the trackable short link generated for THIS
  * collab. The full short URL + brand come from the deals payload. Renders
- * nothing when there's no link (brand left the Amazon URL blank → untracked
+ * nothing when there's no link (brand left the destination link blank → untracked
  * collab), so it's safe to drop into every live deal card.
  */
 export default function AmazonCreatorLink({
@@ -40,7 +40,7 @@ export default function AmazonCreatorLink({
       <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 9 }}>
         <Link2 size={15} color="#E14F69" />
         <span style={{ color: "rgba(255,255,255,0.85)", fontSize: 13, fontWeight: 600 }}>
-          Your Amazon link for {brand}
+          Your tracking link for {brand}
         </span>
       </div>
 
